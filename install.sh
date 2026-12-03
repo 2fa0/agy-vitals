@@ -602,6 +602,7 @@ seed_settings() {
   "layout": "compact",
   "pollSec": 0,
   "lowSpeedWarnTokS": 50,
+  "cli": { "theme": "auto" },
   "thresholds": { "waitSec": 20, "stallSec": 25, "toolGraceSec": 120 },
   "modules": { "session": true, "quota": true, "history": true, "context": true, "models": true },
   "debug": false

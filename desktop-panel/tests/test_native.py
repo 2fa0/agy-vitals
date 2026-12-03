@@ -473,6 +473,79 @@ class NativeTests(unittest.TestCase):
         out = subprocess.run([str(cli)], input=json.dumps({'conversation_id': CID}), env=env, text=True, capture_output=True, check=True)
         self.assertIn('Last avg speed: 60 token/s', out.stdout)
 
+    def test_cli_themes_auto_no_color_narrow_wrap_and_fifo_safety(self):
+        import re
+        cli = Path(os.environ.get('AGY_STATUSLINE_BINARY') or str(PANEL.parent / ('agy-statusline.exe' if os.name == 'nt' else 'agy-statusline')))
+        if not cli.is_file():
+            self.skipTest(f'{cli} not built')
+        ansi_re = re.compile(r'\x1b\[[0-9;]*m')
+        payload = json.dumps({
+            'terminal_width': 58,
+            'context_window': {
+                'context_window_size': 1_048_576,
+                'current_usage': {'input_tokens': 200, 'cache_read_input_tokens': 800, 'cache_creation_input_tokens': 0},
+            },
+            'quota': {
+                'gemini-5h': {'remaining_fraction': 1.0}, 'gemini-weekly': {'remaining_fraction': 1.0},
+                'gemini-argon-5h': {'remaining_fraction': 1.0}, 'gemini-argon-weekly': {'remaining_fraction': 1.0},
+                'claude-5h': {'remaining_fraction': 1.0}, 'claude-weekly': {'remaining_fraction': 1.0},
+            },
+        })
+        base_env = {k: v for k, v in os.environ.items() if k not in ('NO_COLOR', 'COLORFGBG', 'AGY_STATUSLINE_SETTINGS')}
+        base_env.update(HOME=str(self.root), USERPROFILE=str(self.root), AGY_NO_NOTCH='1', AGY_STATUSLINE_QUOTA_FILE=str(self.root / 'quota.json'))
+
+        def run_cli(extra_env):
+            return subprocess.run([str(cli)], input=payload, env=dict(base_env, **extra_env),
+                                  text=True, capture_output=True, check=True, timeout=2).stdout
+
+        # Explicit light config overrides NO_COLOR=1, and empty AGY_STATUSLINE_SETTINGS falls back to default config.
+        default_cfg = self.root / '.gemini' / 'agy-statusline' / 'config.json'
+        default_cfg.parent.mkdir(parents=True, exist_ok=True)
+        default_cfg.write_text(json.dumps({'cli': {'theme': 'light'}}))
+        light_out = run_cli({'AGY_STATUSLINE_SETTINGS': '', 'NO_COLOR': '1'})
+        self.assertIn('\x1b[48;5;254;38;5;238m', light_out)
+        light_rows = ansi_re.sub('', light_out).splitlines()
+        self.assertIn('Ctx: 1K/1,048K', light_rows[0])
+        self.assertIn('Cache: 80.0%', light_rows[0])
+        self.assertTrue(light_rows[1].startswith('Gemini 100% / 100%'))
+        self.assertTrue(all(line.isascii() and len(line) <= 58 for line in light_rows))
+
+        # auto follows NO_COLOR, rejects dark blue COLORFGBG=15;12, and detects near-white COLORFGBG=0;255.
+        auto_cfg = self.root / 'auto.json'
+        auto_cfg.write_text(json.dumps({'cli': {'theme': 'auto'}}))
+        nc_out = run_cli({'AGY_STATUSLINE_SETTINGS': str(auto_cfg), 'NO_COLOR': '1', 'COLORFGBG': '0;255'})
+        self.assertNotIn('\x1b', nc_out)
+        for line in nc_out.splitlines():
+            self.assertLessEqual(len(line), 58)
+        self.assertIn('\x1b[44;97m', run_cli({'AGY_STATUSLINE_SETTINGS': str(auto_cfg), 'COLORFGBG': '15;12'}))
+        for background in ('0;255', '0;11', '0;226', '0;14', '0;51'):
+            with self.subTest(background=background):
+                self.assertIn('\x1b[48;5;254;38;5;238m',
+                              run_cli({'AGY_STATUSLINE_SETTINGS': str(auto_cfg), 'COLORFGBG': background}))
+
+        # plain omits background colors and fits 3 full quota groups within 58 columns.
+        plain_cfg = self.root / 'plain.json'
+        plain_cfg.write_text(json.dumps({'cli': {'theme': 'plain'}}))
+        plain_out = run_cli({'AGY_STATUSLINE_SETTINGS': str(plain_cfg)})
+        self.assertNotIn('48;5;', plain_out)
+        self.assertNotIn('\x1b[44;', plain_out)
+        for line in plain_out.splitlines():
+            self.assertLessEqual(len(ansi_re.sub('', line)), 58)
+
+        # Non-regular config path (FIFO) must not block.
+        if hasattr(os, 'mkfifo'):
+            fifo = self.root / 'settings.fifo'
+            os.mkfifo(fifo)
+            fifo_out = run_cli({'AGY_STATUSLINE_SETTINGS': str(fifo), 'NO_COLOR': '1'})
+            self.assertIn('Ctx:', fifo_out)
+            self.assertNotIn('\x1b', fifo_out)
+            linked_config = self.root / 'linked-settings.json'
+            linked_config.symlink_to(default_cfg)
+            self.assertEqual(light_out, run_cli({'AGY_STATUSLINE_SETTINGS': str(linked_config), 'NO_COLOR': '1'}))
+            linked_config.unlink()
+            linked_config.symlink_to(fifo)
+            self.assertEqual(fifo_out, run_cli({'AGY_STATUSLINE_SETTINGS': str(linked_config), 'NO_COLOR': '1'}))
+
     def test_live_unicode_rate_and_step_reset(self):
         db = self.database()
         db.execute('CREATE TABLE steps(idx INTEGER PRIMARY KEY,status INTEGER,step_type INTEGER,step_payload BLOB,metadata BLOB)')

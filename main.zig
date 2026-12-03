@@ -1,5 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const common = @import("desktop-panel/native/common.zig");
+const settings = @import("desktop-panel/native/settings.zig");
 const Allocator = std.mem.Allocator;
 
 /// Single source of truth: the repository root VERSION file.
@@ -321,7 +323,7 @@ fn sessionStats(allocator: Allocator, id: []const u8) ?SessionStats {
 }
 
 fn appendSessionMetrics(allocator: Allocator, metrics: []const u8, stats: ?SessionStats, width: usize) ![]const u8 {
-    const reset = "\x1b[0m\n";
+    const reset = if (std.mem.endsWith(u8, metrics, "\x1b[0m\n")) "\x1b[0m\n" else "\n";
     const prefix = metrics[0 .. metrics.len - reset.len];
     const cp = if (stats) |s| try std.fmt.allocPrint(allocator, " | Compact: {d}", .{s.compactions}) else " | Compact: --";
     const compact = try std.fmt.allocPrint(allocator, "{s}{s}{s}", .{prefix, cp, reset});
@@ -369,10 +371,6 @@ fn recordWindow(w: *QuotaWindow, key: []const u8, val: f64) void {
     }
 }
 
-fn hasWindow(w: QuotaWindow) bool {
-    return w.h5 != null or w.weekly != null or w.other != null;
-}
-
 fn summarizeQuota(quota: ?std.json.ArrayHashMap(QuotaBucket)) QuotaSummary {
     var summary: QuotaSummary = .{};
     const q = quota orelse return summary;
@@ -408,14 +406,37 @@ fn visibleLen(s: []const u8) usize {
     return count;
 }
 
-fn appendGroup(out: *std.ArrayList(u8), badge_color: []const u8, label: []const u8, w: QuotaWindow) !void {
-    if (!hasWindow(w)) return;
-    const writer = out.writer();
+const QuotaChip = struct {
+    color: []const u8,
+    text: []const u8,
+};
+
+fn formatQuotaText(allocator: Allocator, label: []const u8, w: QuotaWindow, separator: []const u8) !?[]const u8 {
     if (w.h5 != null and w.weekly != null) {
-        try writer.print("{s} {s} {d:.0}% · {d:.0}% ", .{ badge_color, label, w.h5.? * 100.0, w.weekly.? * 100.0 });
-    } else if (w.h5 orelse w.weekly orelse w.other) |v| {
-        try writer.print("{s} {s} {d:.0}% ", .{ badge_color, label, v * 100.0 });
+        return try std.fmt.allocPrint(allocator, "{s} {d:.0}%{s}{d:.0}%", .{ label, w.h5.? * 100.0, separator, w.weekly.? * 100.0 });
     }
+    if (w.h5 orelse w.weekly orelse w.other) |v| {
+        return try std.fmt.allocPrint(allocator, "{s} {d:.0}%", .{ label, v * 100.0 });
+    }
+    return null;
+}
+
+fn collectQuotaChips(allocator: Allocator, quota: QuotaSummary, palette: CliPalette, buf: *[3]QuotaChip, width: usize) ![]const QuotaChip {
+    var len: usize = 0;
+    // The middle dot can occupy two columns in East Asian terminal settings.
+    const separator = if (width == 0) " · " else " / ";
+    const entries = .{
+        .{ palette.gemini, "Gemini", quota.gemini },
+        .{ palette.argon, "Argon", quota.argon },
+        .{ palette.claude, "Claude", quota.claude },
+    };
+    inline for (entries) |entry| {
+        if (try formatQuotaText(allocator, entry[1], entry[2], separator)) |text| {
+            buf[len] = .{ .color = if (palette.use_ansi) entry[0] else "", .text = text };
+            len += 1;
+        }
+    }
+    return buf[0..len];
 }
 
 fn renderContext(allocator: Allocator, cw: ContextWindow) ![]const u8 {
@@ -441,19 +462,43 @@ fn renderContext(allocator: Allocator, cw: ContextWindow) ![]const u8 {
     return std.fmt.allocPrint(allocator, "Ctx: {s}/{s}", .{ try formatTokens(allocator, u_val), try formatTokens(allocator, total) });
 }
 
-fn renderMetrics(allocator: Allocator, cw: ContextWindow, speed: ?f64, color: []const u8) ![]const u8 {
-    const speed_text = if (speed) |s| try std.fmt.allocPrint(allocator, "Last avg speed: {d:.0} token/s", .{s}) else "Last avg speed: --";
+fn renderMetrics(allocator: Allocator, cw: ContextWindow, speed: ?f64, color: []const u8, width: usize) ![]const u8 {
+    const speed_number = if (speed) |s| try std.fmt.allocPrint(allocator, "{d:.0}", .{s}) else "--";
+    const speed_unit = if (speed != null) " token/s" else "";
     const ctx_text = try renderContext(allocator, cw);
-    if (cw.current_usage) |u| {
-        if (u.input_tokens != null and u.cache_read_input_tokens != null and u.cache_creation_input_tokens != null) {
-            const input = u.input_tokens.?; const read = u.cache_read_input_tokens.?; const create = u.cache_creation_input_tokens.?;
-            if (input >= 0 and read >= 0 and create >= 0 and (create == 0 or read > 0)) {
-                const total = @as(f64, @floatFromInt(input)) + @as(f64, @floatFromInt(read));
-                if (total > 0) return std.fmt.allocPrint(allocator, "{s}Cache hit: {d:.1}% | Cache read: {s} | {s} | {s}\x1b[0m\n", .{color, 100 * @as(f64, @floatFromInt(read)) / total, try formatTokens(allocator, read), ctx_text, speed_text});
-            }
+    const end = if (color.len > 0) "\x1b[0m\n" else "\n";
+    var cache_hit: []const u8 = "--";
+    var cache_read: []const u8 = "";
+    if (cw.current_usage) |usage| {
+        const input = usage.input_tokens orelse -1;
+        const read = usage.cache_read_input_tokens orelse -1;
+        const create = usage.cache_creation_input_tokens orelse -1;
+        const total = @as(f64, @floatFromInt(input)) + @as(f64, @floatFromInt(read));
+        if (input >= 0 and read >= 0 and create >= 0 and (create == 0 or read > 0) and total > 0) {
+            cache_hit = try std.fmt.allocPrint(allocator, "{d:.1}%", .{100 * @as(f64, @floatFromInt(read)) / total});
+            cache_read = try std.fmt.allocPrint(allocator, " | Cache read: {s}", .{try formatTokens(allocator, read)});
         }
     }
-    return std.fmt.allocPrint(allocator, "{s}Cache hit: -- | {s} | {s}\x1b[0m\n", .{color, ctx_text, speed_text});
+    const full = try std.fmt.allocPrint(allocator, "{s}Cache hit: {s}{s} | {s} | Last avg speed: {s}{s}{s}", .{
+        color, cache_hit, cache_read, ctx_text, speed_number, speed_unit, end,
+    });
+    if (width == 0 or visibleLen(full) <= width) return full;
+
+    const short_speed = if (speed != null) try std.fmt.allocPrint(allocator, "{s} tok/s", .{speed_number}) else "Speed: --";
+    const short_cache = try std.fmt.allocPrint(allocator, "Cache: {s}", .{cache_hit});
+    var compact = std.ArrayList(u8).init(allocator);
+    try compact.appendSlice(color);
+    var used: usize = 0;
+    for ([_][]const u8{ ctx_text, short_speed, short_cache }) |metric| {
+        const sep = if (used == 0) "" else " | ";
+        if (used + sep.len + metric.len > width) continue;
+        try compact.appendSlice(sep);
+        try compact.appendSlice(metric);
+        used += sep.len + metric.len;
+    }
+    if (used == 0) try compact.append('-');
+    try compact.appendSlice(end);
+    return compact.toOwnedSlice();
 }
 
 // Persist the last quota snapshot so other surfaces (the Desktop sidebar panel)
@@ -509,29 +554,278 @@ fn writeQuotaSnapshot(allocator: Allocator, quota: ?std.json.ArrayHashMap(QuotaB
     file.finish() catch return;
 }
 
-fn renderQuotaLine(allocator: Allocator, quota: QuotaSummary, base_color: []const u8) !?[]const u8 {
-    if (!hasWindow(quota.gemini) and !hasWindow(quota.argon) and !hasWindow(quota.claude)) return null;
-    var out = std.ArrayList(u8).init(allocator);
-    try appendGroup(&out, "\x1b[46;30m", "Gemini", quota.gemini);
-    try appendGroup(&out, "\x1b[106;30m", "Argon", quota.argon);
-    try appendGroup(&out, "\x1b[48;5;208;30m", "Claude", quota.claude);
-    try out.appendSlice(base_color);
-    try out.appendSlice("\x1b[0m\n");
-    return try out.toOwnedSlice();
+const CliPalette = struct {
+    base: []const u8,
+    low_speed: []const u8,
+    gemini: []const u8,
+    argon: []const u8,
+    claude: []const u8,
+    fill_background: bool = true,
+    use_ansi: bool = true,
+
+    const dark: CliPalette = .{
+        .base = "\x1b[44;97m",
+        .low_speed = "\x1b[43;30m",
+        .gemini = "\x1b[46;30m",
+        .argon = "\x1b[106;30m",
+        .claude = "\x1b[48;5;208;30m",
+    };
+    const light: CliPalette = .{
+        .base = "\x1b[48;5;254;38;5;238m",
+        .low_speed = "\x1b[48;5;223;38;5;94m",
+        .gemini = "\x1b[48;5;153;38;5;24m",
+        .argon = "\x1b[48;5;194;38;5;22m",
+        .claude = "\x1b[48;5;216;38;5;52m",
+    };
+    const plain: CliPalette = .{
+        .base = "",
+        .low_speed = "\x1b[1m",
+        .gemini = "",
+        .argon = "",
+        .claude = "",
+        .fill_background = false,
+    };
+    const no_color: CliPalette = .{
+        .base = "",
+        .low_speed = "",
+        .gemini = "",
+        .argon = "",
+        .claude = "",
+        .fill_background = false,
+        .use_ansi = false,
+    };
+
+    fn metricsColor(self: CliPalette, speed: ?f64) []const u8 {
+        return if (speed != null and speed.? < 50) self.low_speed else self.base;
+    }
+};
+
+fn cubeChannel(v: u8) u32 {
+    return if (v == 0) 0 else 55 + @as(u32, v) * 40;
+}
+
+fn isLightAnsiIndex(bg: u8) bool {
+    const xterm_colors = [_]u24{
+        0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5,
+        0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
+    };
+    if (bg < xterm_colors.len) {
+        const rgb: u32 = xterm_colors[bg];
+        return isLightRgb(rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff);
+    }
+    if (bg >= 232) return bg >= 250;
+    const idx = bg - 16;
+    const r = cubeChannel(idx / 36);
+    const g = cubeChannel((idx % 36) / 6);
+    const b = cubeChannel(idx % 6);
+    return isLightRgb(r, g, b);
+}
+
+fn isLightRgb(r: u32, g: u32, b: u32) bool {
+    return 2126 * r + 7152 * g + 722 * b >= 1_800_000;
+}
+
+fn detectLightTerminal(colorfgbg: ?[]const u8) bool {
+    const raw = colorfgbg orelse return false;
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    const sep = std.mem.lastIndexOfScalar(u8, trimmed, ';') orelse return false;
+    const bg_text = std.mem.trim(u8, trimmed[sep + 1 ..], " \t\r\n");
+    const bg = std.fmt.parseInt(u8, bg_text, 10) catch return false;
+    return isLightAnsiIndex(bg);
+}
+
+fn resolveCliPalette(theme_raw: []const u8, colorfgbg: ?[]const u8, no_color_env: ?[]const u8) CliPalette {
+    const theme = std.mem.trim(u8, theme_raw, " \t\r\n");
+    if (std.ascii.eqlIgnoreCase(theme, "light")) return CliPalette.light;
+    if (std.ascii.eqlIgnoreCase(theme, "dark")) return CliPalette.dark;
+    if (std.ascii.eqlIgnoreCase(theme, "plain")) return CliPalette.plain;
+    if (no_color_env) |v| {
+        if (v.len > 0) return CliPalette.no_color;
+    }
+    return if (detectLightTerminal(colorfgbg)) CliPalette.light else CliPalette.dark;
+}
+
+fn settingsPath(allocator: Allocator) ?[]const u8 {
+    if (common.env(allocator, "AGY_STATUSLINE_SETTINGS")) |path| {
+        if (path.len > 0) return path;
+    }
+    return settings.defaultPath(allocator) catch null;
+}
+
+fn readRegularJson(allocator: Allocator, path: []const u8) common.V {
+    const cwd = std.fs.cwd();
+    const file: std.fs.File = if (builtin.os.tag == .windows)
+        cwd.openFile(path, .{}) catch return .null
+    else
+        .{ .handle = std.posix.openat(cwd.fd, path, .{ .NONBLOCK = true, .CLOEXEC = true, .NOCTTY = true }, 0) catch return .null };
+    defer file.close();
+    const st = file.stat() catch return .null;
+    if (st.kind != .file) return .null;
+    const raw = file.readToEndAlloc(allocator, 2 * 1024 * 1024) catch return .null;
+    return common.parse(allocator, raw) catch .null;
+}
+
+fn loadCliPalette(allocator: Allocator) CliPalette {
+    const no_color_env = common.env(allocator, "NO_COLOR");
+    const colorfgbg = common.env(allocator, "COLORFGBG");
+    const path = settingsPath(allocator) orelse return resolveCliPalette("", colorfgbg, no_color_env);
+    const config = readRegularJson(allocator, path);
+    const theme = common.str(common.get(common.get(config, "cli"), "theme"));
+    return resolveCliPalette(theme, colorfgbg, no_color_env);
+}
+
+fn quotaRowWidth(chips: []const QuotaChip, fill_background: bool, pad_first: bool, sep_len: usize) usize {
+    var total: usize = 0;
+    for (chips, 0..) |chip, i| {
+        const text_len = visibleLen(chip.text);
+        if (fill_background) {
+            const left_pad: usize = if (pad_first or i > 0) 1 else 0;
+            total += left_pad + text_len + 1;
+        } else {
+            if (i > 0) total += sep_len;
+            total += text_len;
+        }
+    }
+    return total;
+}
+
+fn appendQuotaChips(out: *std.ArrayList(u8), chips: []const QuotaChip, palette: CliPalette, base_color: []const u8, pad_first: bool, sep: []const u8) !void {
+    var any_ansi = false;
+    for (chips, 0..) |chip, i| {
+        if (palette.fill_background) {
+            const left_pad = if (pad_first or i > 0) " " else "";
+            try out.appendSlice(chip.color);
+            try out.appendSlice(left_pad);
+            try out.appendSlice(chip.text);
+            try out.append(' ');
+            if (chip.color.len > 0) any_ansi = true;
+        } else {
+            if (i > 0) {
+                if (any_ansi) try out.appendSlice("\x1b[0m");
+                try out.appendSlice(sep);
+                any_ansi = false;
+            }
+            if (chip.color.len > 0) {
+                try out.appendSlice(chip.color);
+                any_ansi = true;
+            }
+            try out.appendSlice(chip.text);
+        }
+    }
+    if (palette.fill_background and palette.use_ansi) {
+        try out.appendSlice(base_color);
+        any_ansi = true;
+    }
+    if (any_ansi) try out.appendSlice("\x1b[0m");
+}
+
+fn appendLineWithPadding(out: *std.ArrayList(u8), line: []const u8, width: usize, fill_background: bool) !void {
+    if (!fill_background) {
+        try out.appendSlice(line);
+        return;
+    }
+    const padding = width -| visibleLen(line);
+    const suffix = if (std.mem.endsWith(u8, line, "\x1b[0m\n")) "\x1b[0m\n" else "\n";
+    try out.appendSlice(line[0 .. line.len - suffix.len]);
+    try out.appendNTimes(' ', padding);
+    try out.appendSlice(suffix);
+}
+
+fn appendWrappedQuotaRows(out: *std.ArrayList(u8), chips: []const QuotaChip, palette: CliPalette, base_color: []const u8, width: usize) !void {
+    if (chips.len == 0) return;
+    const row_sep: []const u8 = if (!palette.fill_background and width > 0 and
+        quotaRowWidth(chips, false, false, 3) > width and
+        quotaRowWidth(chips, false, false, 1) <= width) " " else " | ";
+    var start: usize = 0;
+    while (start < chips.len) {
+        const first = chips[start];
+        const first_padding: usize = @intFromBool(palette.fill_background);
+        if (width > 0 and first.text.len + first_padding > width) {
+            try out.appendSlice(first.color);
+            // Quota text is ASCII whenever the terminal width is known.
+            if (first.text.len > width) {
+                try out.appendSlice(first.text[0 .. width - 1]);
+                try out.append('~');
+            } else {
+                try out.appendSlice(first.text);
+            }
+            if (first.color.len > 0) try out.appendSlice("\x1b[0m");
+            try out.append('\n');
+            start += 1;
+            continue;
+        }
+        var end: usize = start + 1;
+        var sep: []const u8 = row_sep;
+        if (width == 0) {
+            end = chips.len;
+        } else {
+            while (end < chips.len) : (end += 1) {
+                const slice = chips[start .. end + 1];
+                if (quotaRowWidth(slice, palette.fill_background, false, sep.len) <= width) continue;
+                if (!palette.fill_background and sep.len > 1 and
+                    quotaRowWidth(slice, false, false, 1) <= width)
+                {
+                    sep = " ";
+                    continue;
+                }
+                break;
+            }
+        }
+        const row_start = out.items.len;
+        try appendQuotaChips(out, chips[start..end], palette, base_color, false, sep);
+        if (palette.fill_background) {
+            const padding = width -| visibleLen(out.items[row_start..]);
+            if (padding > 0 and std.mem.endsWith(u8, out.items[row_start..], "\x1b[0m")) {
+                out.items.len -= "\x1b[0m".len;
+                try out.appendNTimes(' ', padding);
+                try out.appendSlice("\x1b[0m");
+            }
+        }
+        try out.append('\n');
+        start = end;
+    }
 }
 
 fn render(allocator: Allocator, cw: ContextWindow, speed: ?f64, quota: QuotaSummary) ![]const u8 {
-    const color = if (speed != null and speed.? < 50) "\x1b[43;30m" else "\x1b[44;97m";
-    const metrics = try renderMetrics(allocator, cw, speed, color);
-    const quota_line = try renderQuotaLine(allocator, quota, color) orelse return metrics;
-    return std.fmt.allocPrint(allocator, "{s} | {s}", .{ metrics[0 .. metrics.len - "\x1b[0m\n".len], quota_line });
+    const palette = CliPalette.dark;
+    const color = palette.metricsColor(speed);
+    const metrics = try renderMetrics(allocator, cw, speed, color, 0);
+    var out = std.ArrayList(u8).init(allocator);
+    try writeStatusLine(allocator, out.writer(), metrics, quota, palette, color, 0);
+    return out.toOwnedSlice();
 }
 
-fn writePaddedLine(writer: anytype, line: []const u8, width: usize) !void {
-    const padding = width -| visibleLen(line);
-    try writer.writeAll(line[0 .. line.len - "\x1b[0m\n".len]);
-    try writer.writeByteNTimes(' ', padding);
-    try writer.writeAll("\x1b[0m\n");
+fn writeStatusLine(allocator: Allocator, writer: anytype, metrics: []const u8, quota: QuotaSummary, palette: CliPalette, color: []const u8, width: usize) !void {
+    var out = std.ArrayList(u8).init(allocator);
+    var chip_buf: [3]QuotaChip = undefined;
+    const chips = try collectQuotaChips(allocator, quota, palette, &chip_buf, width);
+    if (chips.len == 0) {
+        try appendLineWithPadding(&out, metrics, width, palette.fill_background);
+        return writer.writeAll(out.items);
+    }
+    const single_width = visibleLen(metrics) + 3 + quotaRowWidth(chips, palette.fill_background, true, 3);
+    if (width == 0 or single_width <= width) {
+        const has_reset = std.mem.endsWith(u8, metrics, "\x1b[0m\n");
+        const suffix_len = if (has_reset) "\x1b[0m\n".len else "\n".len;
+        const row_start = out.items.len;
+        try out.appendSlice(metrics[0 .. metrics.len - suffix_len]);
+        if (has_reset and !palette.fill_background) try out.appendSlice("\x1b[0m");
+        try out.appendSlice(" | ");
+        try appendQuotaChips(&out, chips, palette, color, true, " | ");
+        if (palette.fill_background) {
+            const padding = width -| visibleLen(out.items[row_start..]);
+            if (padding > 0 and std.mem.endsWith(u8, out.items[row_start..], "\x1b[0m")) {
+                out.items.len -= "\x1b[0m".len;
+                try out.appendNTimes(' ', padding);
+                try out.appendSlice("\x1b[0m");
+            }
+        }
+        try out.append('\n');
+        return writer.writeAll(out.items);
+    }
+    try appendLineWithPadding(&out, metrics, width, palette.fill_background);
+    try appendWrappedQuotaRows(&out, chips, palette, color, width);
+    try writer.writeAll(out.items);
 }
 
 pub fn main() !void {
@@ -553,26 +847,14 @@ pub fn main() !void {
     const quota = if (state) |s| summarizeQuota(s.value.quota) else QuotaSummary{};
     writeQuotaSnapshot(a, if (state) |s| s.value.quota else null);
     const width = if (state) |s| @min(s.value.terminal_width orelse 0, 1000) else 0;
-    const color = if (speed != null and speed.? < 50) "\x1b[43;30m" else "\x1b[44;97m";
-    const metrics = try appendSessionMetrics(a, try renderMetrics(a, cw, speed, color), if (state) |s| sessionStats(a, s.value.conversation_id) else null, width);
-    const quota_line = try renderQuotaLine(a, quota, color);
-    const writer = std.io.getStdOut().writer();
-    if (quota_line) |ql| {
-        const single = try std.fmt.allocPrint(a, "{s} | {s}", .{ metrics[0 .. metrics.len - "\x1b[0m\n".len], ql });
-        if (width > 0 and visibleLen(single) > width) {
-            try writePaddedLine(writer, metrics, width);
-            try writePaddedLine(writer, ql, width);
-            return;
-        }
-        try writePaddedLine(writer, single, width);
-    } else {
-        try writePaddedLine(writer, metrics, width);
-    }
+    const palette = loadCliPalette(a);
+    const color = palette.metricsColor(speed);
+    const metrics = try appendSessionMetrics(a, try renderMetrics(a, cw, speed, color, width), if (state) |s| sessionStats(a, s.value.conversation_id) else null, width);
+    try writeStatusLine(a, std.io.getStdOut().writer(), metrics, quota, palette, color, width);
 }
 
 fn startCliNotch(a: Allocator, id: []const u8) void {
     if (comptime builtin.os.tag != .macos) return;
-    const common = @import("desktop-panel/native/common.zig");
     if (!common.validId(id) or common.env(a, "AGY_NO_NOTCH") != null) return;
     const exe = std.fs.selfExePathAlloc(a) catch return;
     const root = common.env(a, "AGY_CLI_DIR") orelse (std.fs.path.dirname(exe) orelse return);
@@ -633,6 +915,82 @@ test "quota summary and rendering" {
     try std.testing.expectEqual(@as(usize, 104), visibleLen(line));
 }
 
+test "wrapped quota starts at the left edge with the light palette" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const palette = CliPalette.light;
+    const color = palette.metricsColor(49);
+    const metrics = try renderMetrics(a, .{}, 49, color, 0);
+    const quota: QuotaSummary = .{ .argon = .{ .weekly = 1 }, .claude = .{ .h5 = 0.85 } };
+    const width = visibleLen(metrics);
+    var out = std.ArrayList(u8).init(a);
+    try writeStatusLine(a, out.writer(), metrics, quota, palette, color, width);
+    var lines = std.mem.splitScalar(u8, out.items, '\n');
+    const first = lines.next().?;
+    const second = lines.next().?;
+    try std.testing.expectEqualStrings(metrics[0 .. metrics.len - 1], first);
+    try std.testing.expect(std.mem.startsWith(u8, second, "\x1b[48;5;194;38;5;22mArgon 100% \x1b[48;5;216;38;5;52m Claude 85% "));
+    try std.testing.expect(std.mem.endsWith(u8, second, "\x1b[0m"));
+    try std.testing.expectEqualStrings("\x1b[48;5;223;38;5;94m", color);
+    try std.testing.expectEqualStrings("\x1b[48;5;254;38;5;238m", palette.metricsColor(50));
+    try std.testing.expectEqual(width, visibleLen(second));
+}
+
+test "cli theme resolution supports auto, plain, and NO_COLOR" {
+    // Explicit cli.theme overrides global NO_COLOR per no-color.org.
+    try std.testing.expectEqualDeep(CliPalette.light, resolveCliPalette("light", "15;0", "1"));
+    try std.testing.expectEqualDeep(CliPalette.plain, resolveCliPalette(" PLAIN ", "0;15", "1"));
+    try std.testing.expectEqualDeep(CliPalette.dark, resolveCliPalette("DARK", "0;15", "1"));
+    try std.testing.expectEqualDeep(CliPalette.no_color, resolveCliPalette("auto", "0;15", "1"));
+    try std.testing.expectEqualDeep(CliPalette.no_color, resolveCliPalette("", "15;0", "1"));
+    try std.testing.expectEqualDeep(CliPalette.light, resolveCliPalette("auto", "0;15", ""));
+    try std.testing.expectEqualDeep(CliPalette.light, resolveCliPalette("", "0;default;7", null));
+    try std.testing.expectEqualDeep(CliPalette.light, resolveCliPalette("auto", "0;255", null));
+    try std.testing.expectEqualDeep(CliPalette.light, resolveCliPalette("auto", "0;231", null));
+    for ([_][]const u8{ "0;11", "0;226", "0;14", "0;51" }) |colorfgbg| {
+        try std.testing.expectEqualDeep(CliPalette.light, resolveCliPalette("auto", colorfgbg, null));
+    }
+    try std.testing.expectEqualDeep(CliPalette.dark, resolveCliPalette("auto", "15;12", null));
+    try std.testing.expectEqualDeep(CliPalette.dark, resolveCliPalette("auto", "15;0", null));
+    try std.testing.expectEqualDeep(CliPalette.dark, resolveCliPalette("auto", "15;8", null));
+    try std.testing.expectEqualDeep(CliPalette.dark, resolveCliPalette("auto", "15;232", null));
+    try std.testing.expectEqualDeep(CliPalette.dark, resolveCliPalette("auto", null, null));
+}
+
+test "plain and NO_COLOR wrap cleanly within narrow widths without ANSI leaks" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const full_quota: QuotaSummary = .{
+        .gemini = .{ .h5 = 1, .weekly = 1 },
+        .argon = .{ .h5 = 1, .weekly = 1 },
+        .claude = .{ .h5 = 1, .weekly = 1 },
+    };
+
+    const plain_color = CliPalette.plain.metricsColor(49);
+    const plain_metrics = try renderMetrics(a, .{}, 49, plain_color, 120);
+    var plain_wide = std.ArrayList(u8).init(a);
+    try writeStatusLine(a, plain_wide.writer(), plain_metrics, .{ .argon = .{ .weekly = 1 }, .claude = .{ .h5 = 0.85 } }, CliPalette.plain, plain_color, 120);
+    try std.testing.expectEqualStrings("\x1b[1mCache hit: -- | Ctx: -- | Last avg speed: 49 token/s\x1b[0m | Argon 100% | Claude 85%\n", plain_wide.items);
+
+    // At 58 columns, 3 full quota groups switch from " | " (59 cols) to " " (55 cols) and stay within width.
+    var plain_58 = std.ArrayList(u8).init(a);
+    try writeStatusLine(a, plain_58.writer(), plain_metrics, full_quota, CliPalette.plain, plain_color, 58);
+    var p58_lines = std.mem.splitScalar(u8, plain_58.items, '\n');
+    _ = p58_lines.next().?;
+    const p58_quota = p58_lines.next().?;
+    try std.testing.expectEqualStrings("Gemini 100% / 100% Argon 100% / 100% Claude 100% / 100%", p58_quota);
+    try std.testing.expect(visibleLen(p58_quota) <= 58);
+
+    // At 40 columns, NO_COLOR splits across chip boundaries with zero ANSI escape sequences.
+    const nc_color = CliPalette.no_color.metricsColor(49);
+    const nc_metrics = try renderMetrics(a, .{}, 49, nc_color, 40);
+    var nc_40 = std.ArrayList(u8).init(a);
+    try writeStatusLine(a, nc_40.writer(), nc_metrics, full_quota, CliPalette.no_color, nc_color, 40);
+    try std.testing.expect(std.mem.indexOfScalar(u8, nc_40.items, '\x1b') == null);
+    try std.testing.expectEqualStrings("Ctx: -- | 49 tok/s | Cache: --\nGemini 100% / 100% | Argon 100% / 100%\nClaude 100% / 100%\n", nc_40.items);
+}
 
 test "transcript totals and width-aware session metrics" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
@@ -652,7 +1010,7 @@ test "transcript totals and width-aware session metrics" {
     try std.testing.expectEqual(@as(usize, 1), stats.compactions);
     try std.testing.expectEqual(@as(usize, 4), stats.requests);
     try std.testing.expectEqual(@as(usize, 2), stats.recorded);
-    const base = try renderMetrics(a, .{}, null, "");
+    const base = try renderMetrics(a, .{}, null, "", 0);
     const wide = try appendSessionMetrics(a, base, stats, 300);
     try std.testing.expect(std.mem.indexOf(u8, wide, "Compact: 1 | Log: 2K tok (2/4) | S.Cache: 50.0%") != null);
     const narrow = try appendSessionMetrics(a, base, stats, 70);
@@ -660,7 +1018,7 @@ test "transcript totals and width-aware session metrics" {
     try std.testing.expect(std.mem.indexOf(u8, narrow, "Log:") == null);
     const missing = try appendSessionMetrics(a, base, null, 300);
     try std.testing.expect(std.mem.indexOf(u8, missing, "Compact: --") != null);
-    const context = try renderMetrics(a, .{ .total_input_tokens = 123000, .context_window_size = 256000 }, null, "");
+    const context = try renderMetrics(a, .{ .total_input_tokens = 123000, .context_window_size = 256000 }, null, "", 0);
     for ([_]?SessionStats{ stats, null }) |s| {
         const small = try appendSessionMetrics(a, context, s, 60);
         try std.testing.expect(visibleLen(small) <= 60);

@@ -3,6 +3,7 @@
   "layout": "compact",
   "pollSec": 0,
   "lowSpeedWarnTokS": 50,
+  "cli": { "theme": "auto" },
   "thresholds": {
     "waitSec": 20,
     "stallSec": 25,
