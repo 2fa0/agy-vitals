@@ -9,6 +9,7 @@ zig-out/
 node_modules/
 __pycache__/
 *.pyc
+AGENTS.md
 
 # Platform-specific native desktop build outputs
 desktop-panel/sidecars/status/agy-desktop-backend
