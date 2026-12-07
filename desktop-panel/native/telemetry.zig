@@ -1121,14 +1121,14 @@ fn statDbAt(dir: std.fs.Dir, id: []const u8) ?i128 {
 fn recent(a: A, runtime: *Runtime, root: []const u8, peer_root: ?[]const u8, hooks: V, now: f64) !V {
     const primary_conv = try c.join(a, &.{ root, "conversations" });
     const dirpath = blk: {
-        if (c.sig(primary_conv).exists) break :blk primary_conv;
+        if (c.dirSig(primary_conv).exists) break :blk primary_conv;
         if (peer_root) |pr| {
             const peer_conv = try c.join(a, &.{ pr, "conversations" });
-            if (c.sig(peer_conv).exists) break :blk peer_conv;
+            if (c.dirSig(peer_conv).exists) break :blk peer_conv;
         }
         break :blk primary_conv;
     };
-    const dir_sig = c.sig(dirpath);
+    const dir_sig = c.dirSig(dirpath);
     const need_full_scan = !runtime.recent_cache_valid or !std.meta.eql(dir_sig, runtime.recent_dir_sig) or (now - runtime.recent_scan_at) >= 10.0 or now < runtime.recent_scan_at;
 
     if (need_full_scan) {

@@ -78,10 +78,10 @@ class PanelFixture(unittest.TestCase):
         state = {'updatedAt': iso(age), 'sessions': {CID: session}}
         if active:
             state['activeConversationId'] = CID
-        (self.data / 'active_session.json').write_text(json.dumps(state))
+        (self.data / 'active_session.json').write_text(json.dumps(state), encoding='utf-8')
 
     def config(self, **overrides):
-        self.config_path.write_text(json.dumps(overrides))
+        self.config_path.write_text(json.dumps(overrides), encoding='utf-8')
 
     def database(self, models=('gemini-demo',)):
         self.db = sqlite3.connect(self.db_path)
@@ -108,21 +108,21 @@ class PanelFixture(unittest.TestCase):
     def transcript(self, rows=()):
         self.log.parent.mkdir(parents=True, exist_ok=True)
         rows = list(rows) or [{'type': 'USER_INPUT', 'created_at': iso(30)}]
-        self.log.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        self.log.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
 
     # ------------------------------------------------------------------ drivers
     def snapshot(self):
         proc = subprocess.run(
             [str(BINARY), 'status', '--conversation-id', CID,
              '--desktop-root', str(self.root), '--data-dir', str(self.data)],
-            env=self.env, text=True, capture_output=True, check=True,
+            env=self.env, text=True, encoding='utf-8', capture_output=True, check=True,
         )
         return json.loads(proc.stdout)
 
     def worker(self):
         proc = subprocess.Popen(
             [str(BINARY), '--serve', '--desktop-root', str(self.root), '--data-dir', str(self.data)],
-            env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=self.env, text=True, encoding='utf-8', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         self.processes.append(proc)
         return proc

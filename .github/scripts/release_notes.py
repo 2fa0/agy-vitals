@@ -54,12 +54,21 @@ TRAILING_VERSION = re.compile(r"\s*[(\[]?(?:v|release[- ])?\d+\.\d+\.\d+[)\]]?\s
 INSTALL_HINTS = r"""### 📥 安装 / 升级 Install & Upgrade
 
 ```sh
-# macOS (Apple Silicon) / Linux (x64) 一键安装（同时装好 CLI + Desktop 面板并校验 SHA256）
+# macOS (Apple Silicon) / Linux (x64 / arm64) 一键安装（同时装好 CLI + Desktop 面板并校验 SHA256）
 curl -fsSL https://raw.githubusercontent.com/{repo}/main/install.sh | bash
 
 # 仅装一端或自检诊断
 curl -fsSL https://raw.githubusercontent.com/{repo}/main/install.sh | bash -s -- --panel-only
 curl -fsSL https://raw.githubusercontent.com/{repo}/main/install.sh | bash -s -- --doctor
+```
+
+```powershell
+# Windows (PowerShell) 一键安装（同时装好 CLI + Desktop 面板并校验 SHA256）
+irm https://raw.githubusercontent.com/{repo}/main/install.ps1 | iex
+
+# 仅装一端或自检诊断
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/{repo}/main/install.ps1))) -PanelOnly
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/{repo}/main/install.ps1))) -Doctor
 ```
 
 > **macOS 提示**：二进制内置 ad-hoc 签名（非 Developer ID 签名、未经 Apple 公证）。

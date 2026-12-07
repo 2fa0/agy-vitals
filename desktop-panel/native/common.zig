@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 pub const A = std.mem.Allocator;
 pub const V = std.json.Value;
 pub fn eq(left: []const u8, right: []const u8) bool {
@@ -67,8 +68,52 @@ pub fn json(a: A, value: anytype) ![]const u8 {
 pub fn env(a: A, name: []const u8) ?[]const u8 {
     return std.process.getEnvVarOwned(a, name) catch null;
 }
+fn nonEmptyEnv(a: A, name: []const u8) ?[]const u8 {
+    const val = env(a, name) orelse return null;
+    return if (val.len > 0) val else null;
+}
 pub fn home(a: A) ![]const u8 {
-    return env(a, "HOME") orelse env(a, "USERPROFILE") orelse error.NoHomeDirectory;
+    if (comptime builtin.os.tag == .windows) {
+        if (nonEmptyEnv(a, "USERPROFILE")) |val| return val;
+        if (nonEmptyEnv(a, "HOME")) |val| return val;
+        const drive = nonEmptyEnv(a, "HOMEDRIVE");
+        const path = nonEmptyEnv(a, "HOMEPATH");
+        if (drive != null and path != null) return fmt(a, "{s}{s}", .{ drive.?, path.? });
+        return error.NoHomeDirectory;
+    }
+    return nonEmptyEnv(a, "HOME") orelse nonEmptyEnv(a, "USERPROFILE") orelse error.NoHomeDirectory;
+}
+pub fn writeAtomic(path: []const u8, data: []const u8) !void {
+    if (comptime builtin.os.tag == .windows) {
+        if (std.fs.path.dirname(path)) |dir| try std.fs.cwd().makePath(dir);
+        var rand_buf: [8]u8 = undefined;
+        std.crypto.random.bytes(&rand_buf);
+        var hex_buf: [16]u8 = undefined;
+        const hex = std.fmt.bufPrint(&hex_buf, "{s}", .{std.fmt.fmtSliceHexLower(&rand_buf)}) catch unreachable;
+        const tmp_path = try std.fmt.allocPrint(std.heap.page_allocator, "{s}.{s}.tmp", .{ path, hex });
+        defer std.heap.page_allocator.free(tmp_path);
+        defer std.fs.cwd().deleteFile(tmp_path) catch {};
+        {
+            var file = try std.fs.cwd().createFile(tmp_path, .{ .truncate = true });
+            defer file.close();
+            try file.writeAll(data);
+        }
+        var attempt: usize = 0;
+        while (true) : (attempt += 1) {
+            std.os.windows.MoveFileEx(tmp_path, path, std.os.windows.MOVEFILE_REPLACE_EXISTING) catch |err| {
+                if (attempt < 5) {
+                    std.Thread.sleep(10 * std.time.ns_per_ms);
+                    continue;
+                }
+                return err;
+            };
+            return;
+        }
+    }
+    var dest = try std.fs.cwd().atomicFile(path, .{ .make_path = true });
+    defer dest.deinit();
+    try dest.file.writeAll(data);
+    try dest.finish();
 }
 pub fn join(a: A, parts: []const []const u8) ![]const u8 {
     return std.fs.path.join(a, parts);
@@ -92,6 +137,12 @@ pub fn modelKey(name: []const u8) []const u8 {
 pub const Sig = struct { inode: std.fs.File.INode = 0, size: u64 = 0, mtime: i128 = 0, ctime: i128 = 0, exists: bool = false };
 pub fn sig(path: []const u8) Sig {
     const st = std.fs.cwd().statFile(path) catch return .{};
+    return .{ .inode = st.inode, .size = st.size, .mtime = st.mtime, .ctime = st.ctime, .exists = true };
+}
+pub fn dirSig(path: []const u8) Sig {
+    var dir = std.fs.cwd().openDir(path, .{}) catch return .{};
+    defer dir.close();
+    const st = dir.stat() catch return .{};
     return .{ .inode = st.inode, .size = st.size, .mtime = st.mtime, .ctime = st.ctime, .exists = true };
 }
 pub fn iso(a: A, seconds: i64) ![]const u8 {

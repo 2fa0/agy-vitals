@@ -1,0 +1,6 @@
+# Keep LF line endings across all platforms so shell scripts and SHA-256 asset
+# manifests (desktop-panel/manifest.json) do not drift on Windows checkouts.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

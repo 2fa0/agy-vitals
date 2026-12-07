@@ -199,6 +199,34 @@ jobs:
           name: agy-statusline-windows-x64
           path: agy-statusline-windows-x64.zip
 
+  test-windows-x64:
+    needs: [build-windows-x64]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agy-desktop-backend-windows-x64
+          path: desktop-panel/sidecars/status
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agy-statusline-windows-x64
+          path: cli-zip
+      - name: Extract Windows CLI binary
+        shell: pwsh
+        run: Expand-Archive -Path cli-zip/agy-statusline-windows-x64.zip -DestinationPath . -Force
+      - name: Run Windows native & installer tests
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+          AGY_DESKTOP_BACKEND: ${{ github.workspace }}\desktop-panel\sidecars\status\agy-desktop-backend.exe
+          AGY_STATUSLINE_BINARY: ${{ github.workspace }}\agy-statusline.exe
+          AGY_STATUSLINE_BIN: ${{ github.workspace }}\agy-statusline.exe
+        run: |
+          .\agy-statusline.exe --version
+          .\desktop-panel\sidecars\status\agy-desktop-backend.exe --version
+          python -m unittest discover -s desktop-panel/tests -p 'test_*.py' -v
+
   package-desktop-plugin:
     needs: [build-linux-x64, build-linux-arm64, build-macos-arm64, build-windows-x64]
     runs-on: ubuntu-latest
@@ -253,7 +281,7 @@ jobs:
             agy-desktop-status-plugin.zip
 
   release:
-    needs: [build-linux-x64, build-linux-arm64, build-macos-arm64, build-windows-x64, package-desktop-plugin]
+    needs: [build-linux-x64, build-linux-arm64, build-macos-arm64, build-windows-x64, test-windows-x64, package-desktop-plugin]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:

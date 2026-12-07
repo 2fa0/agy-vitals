@@ -70,21 +70,33 @@ English | [简体中文](./README.zh-CN.md)
 
 ## 30-Second Quick Install
 
-One command installs both the **Desktop Side Panel** and **CLI Status Line** (verifies `SHA256SUMS.txt`, clears macOS `quarantine`, and runs a self-check):
+One command installs both the **Desktop Side Panel** and **CLI Status Line** (verifies `SHA256SUMS.txt`, clears OS download blocks, and runs a self-check):
+
+**macOS / Linux:**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | bash
 ```
 
-- Homebrew (CLI + macOS Notch): `brew install 2fa0/tap/agy-vitals`
-- Install one side only: `... | bash -s -- --panel-only` or `--cli-only`
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.ps1 | iex
+```
+
+- Homebrew (macOS / Linux CLI + macOS Notch): `brew install 2fa0/tap/agy-vitals`
+- Install one side only:
+  - macOS / Linux: `... | bash -s -- --panel-only` or `--cli-only`
+  - Windows: `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.ps1))) -PanelOnly` (or `-CliOnly`)
 - Upgrade / Reinstall: run the same command again
-- Uninstall: `... | bash -s -- --uninstall` (preserves your `config.json` and `quota.json`)
+- Uninstall (preserves `config.json` and `quota.json`):
+  - macOS / Linux: `... | bash -s -- --uninstall`
+  - Windows: `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.ps1))) -Uninstall`
 
 ### Enable After Installing (2 Steps)
 
 1. **Desktop Panel & macOS Notch**: Restart Antigravity Desktop, then click **`+` → `AGY Status`** in the top-right auxiliary pane of any conversation; on macOS 13+, the Dynamic Island notch bar launches automatically and can be configured in the panel's **Settings** tab or the notch right-click menu.
-2. **CLI Status Line**: Add this snippet to `~/.gemini/antigravity-cli/settings.json`:
+2. **CLI Status Line**: Add the `statusLine` snippet printed by the installer to `~/.gemini/antigravity-cli/settings.json` (on Windows: `%USERPROFILE%\.gemini\antigravity-cli\settings.json`):
 
 ```json
 {
@@ -96,15 +108,23 @@ curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | b
 }
 ```
 
-On macOS 13+, the CLI package also includes the notch app. The next status line refresh launches it without requiring Desktop. The CLI notch stays resident independently; use its menu to hide or disable it. Clicking a task activates that session's recorded terminal application, without selecting a specific tab. For custom CLI directories, install with `AGY_CLI_DIR` and use the status line command printed by the installer.
+> On Windows, use the full escaped `.exe` path printed at the end of `install.ps1` (for example `"C:\\Users\\<you>\\.gemini\\antigravity-cli\\agy-statusline.exe"`).
 
-### Troubleshooting (`--doctor`)
+On macOS 13+, the CLI package also includes the notch app. The next status line refresh launches it without requiring Desktop. The CLI notch stays resident independently; use its menu to hide or disable it. Clicking a task activates that session's recorded terminal application, without selecting a specific tab. For custom CLI directories, install with `AGY_CLI_DIR` (or `-CliDir` on Windows) and use the status line command printed by the installer.
+
+### Troubleshooting (`--doctor` / `-Doctor`)
 
 ```sh
+# macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | bash -s -- --doctor
 ```
 
-Checks install paths, binary self-tests, macOS `quarantine`, code-signing integrity, and Gatekeeper / MDM policies (supports `--doctor --json` for machine-readable error codes).
+```powershell
+# Windows (PowerShell)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.ps1))) -Doctor
+```
+
+Checks install paths, binary self-tests, Windows hook command paths, macOS `quarantine`, code-signing integrity, and Gatekeeper / MDM policies (supports `--doctor --json` / `-Doctor -Json` for machine-readable error codes).
 
 ---
 
@@ -133,11 +153,11 @@ Created on first install and hot-reloaded within one poll cycle without restarti
 - `modules`: toggle individual cards off (disabling `quota` skips reading `quota.json`).
 - `cli.theme`: `auto` (default — honors `NO_COLOR` first, then uses a `COLORFGBG` terminal color-index heuristic to pick `light` on light backgrounds and conservatively falls back to `dark`), `dark`, `light` (256-color palette for light terminals), or `plain` (terminal default foreground without background fill, using bold for low speed). Explicit `dark`/`light`/`plain` overrides `NO_COLOR`. Changes apply on the next CLI status line refresh. For a CLI-only install, create the file with `{"cli":{"theme":"light"}}`. Set a non-empty `AGY_STATUSLINE_SETTINGS` to use another config path.
 
-### 2. Windows & Manual Release Install
+### 2. Manual Release Install
 
-Download archives from [Releases](https://github.com/2fa0/agy-vitals/releases):
-- **Desktop Panel**: `agy-desktop-status-plugin.tar.gz` (macOS/Linux) or `agy-desktop-status-plugin.zip` (Windows: `powershell -ExecutionPolicy Bypass -File .\install.ps1`).
-- **CLI Status Line**: Extract the binary for your platform and point `statusLine.command` in `settings.json` to it (you can also pin a version via `AGY_STATUSLINE_TAG=v0.4.0`).
+For offline installs or pinned versions, download archives from [Releases](https://github.com/2fa0/agy-vitals/releases):
+- **Desktop Panel**: `agy-desktop-status-plugin.tar.gz` (macOS/Linux: `./install.sh`) or `agy-desktop-status-plugin.zip` (Windows: `powershell -ExecutionPolicy Bypass -File .\install.ps1`).
+- **CLI Status Line**: Extract the binary for your platform and point `statusLine.command` in `settings.json` to it (you can also pin a version via `AGY_STATUSLINE_TAG=v0.6.0` or `-Tag v0.6.0` on Windows).
 
 ### 3. macOS Signing & Gatekeeper
 
@@ -148,11 +168,17 @@ Binaries use **ad-hoc code signing** (no Apple Developer ID / notarization):
 
 ### 4. Building from Source & Architecture
 
-Requires **Zig 0.14.1**, a system C compiler, and SQLite dev headers:
+Requires **Zig 0.14.1** (macOS / Linux also need a system C compiler and SQLite dev headers; Windows only needs Zig, as `build.ps1` fetches the SQLite amalgamation automatically):
 
 ```sh
+# macOS / Linux
 ./build.sh                       # Build CLI
 cd desktop-panel && ./build.sh   # Build Desktop daemon
+```
+
+```powershell
+# Windows (PowerShell)
+.\build.ps1                      # Build both CLI and Desktop daemon
 ```
 
 See [`.github/workflows/release.yml`](.github/workflows/release.yml) for static cross-compilation builds and [desktop-panel/README.md](./desktop-panel/README.md) for panel architecture and metric definitions.

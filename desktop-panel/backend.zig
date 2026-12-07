@@ -59,7 +59,7 @@ fn acquireHookLock(path: []const u8) !std.fs.File {
             .lock = .exclusive,
             .lock_nonblocking = true,
         }) catch |err| {
-            if (err == error.WouldBlock and attempts < 100) {
+            if ((err == error.WouldBlock or (builtin.os.tag == .windows and err == error.AccessDenied)) and attempts < 100) {
                 std.Thread.sleep(5 * std.time.ns_per_ms);
                 continue;
             }
@@ -138,10 +138,7 @@ fn updateHook(a: A, cfg: telemetry.Config, item: V) !void {
     try c.put(a, &state, "sessions", sessions);
     const client_kind = c.get(item, "clientKind");
     try c.put(a, &state, "clientKind", if (client_kind == .string) client_kind else c.get(old, "clientKind"));
-    var dest = try std.fs.cwd().atomicFile(path, .{ .make_path = true });
-    defer dest.deinit();
-    try dest.file.writeAll(try c.json(a, state));
-    try dest.finish();
+    try c.writeAtomic(path, try c.json(a, state));
 }
 fn percentDecode(a: A, input: []const u8) ![]const u8 {
     var out = std.ArrayList(u8).init(a);
@@ -184,10 +181,8 @@ fn saveSettings(a: A, cfg: telemetry.Config, body: []const u8) !V {
     if (patch != .object) return error.InvalidPayload;
     if (std.fs.path.dirname(cfg.settings)) |dir| try std.fs.cwd().makePath(dir);
     const lock_path = try c.fmt(a, "{s}.lock", .{cfg.settings});
-    const lock = try std.fs.cwd().createFile(lock_path, .{ .read = true, .truncate = false });
+    const lock = try acquireHookLock(lock_path);
     defer lock.close();
-    try lock.lock(.exclusive);
-    defer lock.unlock();
     var root = c.readJson(a, cfg.settings);
     if (root != .object) root = c.object(a);
 
@@ -257,11 +252,8 @@ fn saveSettings(a: A, cfg: telemetry.Config, body: []const u8) !V {
         }
     }
 
-    var dest = try std.fs.cwd().atomicFile(cfg.settings, .{ .make_path = true });
-    defer dest.deinit();
-    try dest.file.writeAll(try c.json(a, root));
-    try dest.file.writeAll("\n");
-    try dest.finish();
+    const encoded = try c.fmt(a, "{s}\n", .{try c.json(a, root)});
+    try c.writeAtomic(cfg.settings, encoded);
 
     const resolved = settings.fromJson(root);
     if (resolved.notch.enabled) {

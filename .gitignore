@@ -2,6 +2,7 @@ agy-statusline
 agy-statusline.exe
 *.o
 *.obj
+*.pdb
 *.new
 .zig-cache/
 zig-out/

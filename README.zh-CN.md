@@ -70,21 +70,33 @@
 
 ## 30 秒快速安装
 
-一条命令同时安装 **Desktop 右侧面板** 与 **CLI 状态栏**（自动校验 SHA256、清理 macOS 隔离标记并自检）：
+一条命令同时安装 **Desktop 右侧面板** 与 **CLI 状态栏**（自动校验 SHA256、处理系统安全拦截并自检）：
+
+**macOS / Linux：**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | bash
 ```
 
-- Homebrew（CLI + macOS 刘海）：`brew install 2fa0/tap/agy-vitals`
-- 只装一端：`... | bash -s -- --panel-only` 或 `--cli-only`
+**Windows (PowerShell)：**
+
+```powershell
+irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.ps1 | iex
+```
+
+- Homebrew（macOS / Linux CLI + macOS 刘海）：`brew install 2fa0/tap/agy-vitals`
+- 只装一端：
+  - macOS / Linux：`... | bash -s -- --panel-only` 或 `--cli-only`
+  - Windows：`& ([scriptblock]::Create((irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.ps1))) -PanelOnly`（或 `-CliOnly`）
 - 升级 / 重装：再跑一次同一条命令即可
-- 卸载：`... | bash -s -- --uninstall`（保留你的 `config.json` 与 `quota.json`）
+- 卸载（保留 `config.json` 与 `quota.json`）：
+  - macOS / Linux：`... | bash -s -- --uninstall`
+  - Windows：`& ([scriptblock]::Create((irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.ps1))) -Uninstall`
 
 ### 装完后启用（2 步）
 
 1. **Desktop 面板 & macOS 刘海**：重启 Antigravity Desktop，在任意对话右上角辅助栏点击 **`+` → `AGY Status`**；macOS 13+ 会自动在屏幕顶部拉起刘海状态栏，可在面板「设置」页或右键刘海菜单调整。
-2. **CLI 状态栏**：将以下配置加入 `~/.gemini/antigravity-cli/settings.json`：
+2. **CLI 状态栏**：将安装器输出的 `statusLine` 配置加入 `~/.gemini/antigravity-cli/settings.json`（Windows 为 `%USERPROFILE%\.gemini\antigravity-cli\settings.json`）：
 
 ```json
 {
@@ -96,15 +108,23 @@ curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | b
 }
 ```
 
-macOS 13+ 的 CLI 安装包也包含刘海程序；启用上述状态栏后，下一次刷新会自动启动，无需安装或运行 Desktop。CLI 刘海独立常驻，可从菜单暂时隐藏或关闭；关闭 Desktop 不会让它退出。点击任务会激活该会话记录的终端应用，暂不定位到具体标签页。自定义 CLI 目录时使用 `AGY_CLI_DIR` 安装，并使用安装器输出的状态栏命令。
+> Windows 下的 `command` 请使用安装器最后打印出的完整路径（含 `.exe` 且反斜杠转义，例如 `"C:\\Users\\你的用户名\\.gemini\\antigravity-cli\\agy-statusline.exe"`）。
+
+macOS 13+ 的 CLI 安装包也包含刘海程序；启用上述状态栏后，下一次刷新会自动启动，无需安装或运行 Desktop。CLI 刘海独立常驻，可从菜单暂时隐藏或关闭；关闭 Desktop 不会让它退出。点击任务会激活该会话记录的终端应用，暂不定位到具体标签页。自定义 CLI 目录时使用 `AGY_CLI_DIR`（Windows 也可传 `-CliDir`）安装，并使用安装器输出的状态栏命令。
 
 ### 遇到问题？先跑一键诊断
 
 ```sh
+# macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | bash -s -- --doctor
 ```
 
-会自动检查安装路径、二进制自检、macOS `quarantine`、代码签名与 Gatekeeper / MDM 策略（支持 `--doctor --json` 输出结构化错误码）。
+```powershell
+# Windows (PowerShell)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.ps1))) -Doctor
+```
+
+会自动检查安装路径、二进制自检、Hook 路径、macOS `quarantine`、代码签名与 Gatekeeper / MDM 策略（支持 `--doctor --json` / `-Doctor -Json` 输出结构化错误码）。
 
 ---
 
@@ -133,11 +153,11 @@ curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | b
 - `modules`：可逐项关闭不需要的模块（关闭 `quota` 后连额度文件都不会读取）。
 - `cli.theme`：支持 `auto`（默认，优先响应 `NO_COLOR`，再按终端 `COLORFGBG` 颜色索引启发式识别浅色背景并保守回退 `dark`）、`dark`、`light`（浅色终端 256 色预设）或 `plain`（沿用终端默认前景色、无背景色块、低速以粗体标记）。显式配置 `dark`/`light`/`plain` 时优先级高于 `NO_COLOR`。下次刷新 CLI 状态栏时生效。若只安装了 CLI，可新建此文件并写入 `{"cli":{"theme":"light"}}`。设置非空的 `AGY_STATUSLINE_SETTINGS` 可指定其他配置路径。
 
-### 2. Windows / 手动下载 Releases 安装
+### 2. 手动下载 Releases 安装
 
-前往 [Releases](https://github.com/2fa0/agy-vitals/releases) 下载对应包：
-- **桌面端面板**：`agy-desktop-status-plugin.tar.gz`（macOS/Linux）或 `agy-desktop-status-plugin.zip`（Windows PowerShell 运行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`）。
-- **CLI 状态栏**：下载对应平台压缩包解压，并在 `settings.json` 的 `statusLine.command` 填入可执行文件路径（CLI 支持 `AGY_STATUSLINE_TAG=v0.4.0` 指定版本安装）。
+如需离线安装或固定版本，可前往 [Releases](https://github.com/2fa0/agy-vitals/releases) 下载对应包：
+- **桌面端面板**：`agy-desktop-status-plugin.tar.gz`（macOS/Linux 运行 `./install.sh`）或 `agy-desktop-status-plugin.zip`（Windows PowerShell 运行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`）。
+- **CLI 状态栏**：下载对应平台压缩包解压，并在 `settings.json` 的 `statusLine.command` 填入可执行文件路径（也可通过 `AGY_STATUSLINE_TAG=v0.6.0` 或 Windows 的 `-Tag v0.6.0` 指定版本安装）。
 
 ### 3. macOS 安全与 Gatekeeper 说明
 
@@ -148,11 +168,17 @@ curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | b
 
 ### 4. 从源码构建与架构详情
 
-需要 **Zig 0.14.1**、系统 C 编译器与 SQLite 开发库：
+需要 **Zig 0.14.1**（macOS / Linux 需系统 C 编译器与 SQLite 开发库；Windows 只需 Zig，脚本自动下载 SQLite amalgamation）：
 
 ```sh
-./build.sh            # 构建 CLI
+# macOS / Linux
+./build.sh                       # 构建 CLI
 cd desktop-panel && ./build.sh   # 构建桌面端后台
+```
+
+```powershell
+# Windows (PowerShell)
+.\build.ps1                      # 同时构建 CLI 与桌面端后台
 ```
 
 Linux / Windows 静态交叉编译配置见 [`.github/workflows/release.yml`](.github/workflows/release.yml)；桌面端架构、状态机与统计口径详情请参阅 [desktop-panel/README.md](./desktop-panel/README.md)。

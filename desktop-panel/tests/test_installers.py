@@ -133,6 +133,7 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(proc.stdout.strip(), 'linux-arm64')
 
 
+@unittest.skipIf(os.name == 'nt', 'Unix installers')
 class DoctorJsonTests(unittest.TestCase):
     """`--doctor --json` is the machine-readable half of the diagnosis."""
 
@@ -314,6 +315,151 @@ class DoctorJsonTests(unittest.TestCase):
                 proc, data = doctor()
                 self.assertIn('manifest_invalid', data['codes'])
                 self.assertNotEqual(proc.returncode, 0)
+
+
+@unittest.skipUnless(os.name == 'nt', 'Windows installers')
+class WindowsInstallerTests(unittest.TestCase):
+    """End-to-end checks for root install.ps1 and desktop-panel/install.ps1 on Windows."""
+
+    def _run_ps(self, script_path, args=(), env=None):
+        cmd = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script_path), *args]
+        return subprocess.run(cmd, env=env, text=True, encoding='utf-8', errors='replace', capture_output=True, timeout=60)
+
+    def _stub_exe(self):
+        env_bin = os.environ.get('AGY_DESKTOP_BACKEND')
+        if env_bin and Path(env_bin).is_file():
+            return Path(env_bin)
+        for name in ('tar.exe', 'curl.exe'):
+            candidate = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / name
+            if candidate.is_file():
+                return candidate
+        self.skipTest('no standalone --version exe available for Windows stub')
+
+    def test_doctor_json_reports_missing_installation(self):
+        with tempfile.TemporaryDirectory(prefix='agy-win-doctor-') as tmp:
+            home = Path(tmp) / 'home'
+            home.mkdir()
+            env = dict(os.environ, USERPROFILE=str(home), HOME=str(home))
+            proc = self._run_ps(ROOT / 'install.ps1', ['-Doctor', '-Json'], env=env)
+            self.assertNotEqual(proc.returncode, 0)
+            data = json.loads(proc.stdout)
+            self.assertFalse(data['ok'])
+            self.assertIn('cli_missing', data['codes'])
+            self.assertIn('panel_missing', data['codes'])
+            self.assertIn('cli_missing', data['remediation'])
+
+    def test_doctor_json_flags_posix_hooks_path_on_windows(self):
+        stub = self._stub_exe()
+        with tempfile.TemporaryDirectory(prefix='agy-win-hooks-') as tmp:
+            home = Path(tmp) / 'home'
+            plugin = home / '.gemini' / 'config' / 'plugins' / 'agy-desktop-status'
+            (plugin / 'sidecars' / 'status').mkdir(parents=True)
+            shutil.copyfile(stub, plugin / 'sidecars' / 'status' / 'agy-desktop-backend.exe')
+            (plugin / 'plugin.json').write_text('{"version":"0.6.0"}', encoding='utf-8')
+            (plugin / 'hooks.json').write_text(
+                '{"agy-desktop-status-tracker":{"Stop":[{"type":"command","command":"./sidecars/status/agy-desktop-backend.exe hook"}]}}',
+                encoding='utf-8',
+            )
+            env = dict(os.environ, USERPROFILE=str(home), HOME=str(home))
+            proc = self._run_ps(ROOT / 'install.ps1', ['-Doctor', '-Json'], env=env)
+            data = json.loads(proc.stdout)
+            self.assertIn('hooks_invalid_windows_path', data['codes'])
+
+    def test_panel_installer_rewrites_hooks_for_cmd_and_uninstalls(self):
+        stub = self._stub_exe()
+        with tempfile.TemporaryDirectory(prefix='agy-win-panel-') as tmp:
+            base = Path(tmp)
+            pkg = base / 'agy-desktop-status'
+            shutil.copytree(
+                ROOT / 'desktop-panel',
+                pkg,
+                ignore=shutil.ignore_patterns('node_modules', '__pycache__', 'tests', 'macos-notch'),
+            )
+            (pkg / 'bin' / 'windows-x64').mkdir(parents=True)
+            shutil.copyfile(stub, pkg / 'bin' / 'windows-x64' / 'agy-desktop-backend.exe')
+            home = base / 'home'
+            home.mkdir()
+            env = dict(os.environ, USERPROFILE=str(home), HOME=str(home))
+
+            proc = self._run_ps(pkg / 'install.ps1', env=env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+            installed = home / '.gemini' / 'config' / 'plugins' / 'agy-desktop-status'
+            self.assertTrue((installed / 'sidecars' / 'status' / 'agy-desktop-backend.exe').is_file())
+            sidecar = json.loads((installed / 'sidecars' / 'status' / 'sidecar.json').read_text(encoding='utf-8'))
+            self.assertEqual(sidecar['command'], './agy-desktop-backend.exe')
+            hooks = json.loads((installed / 'hooks.json').read_text(encoding='utf-8'))
+            for event in ('SessionStart', 'PreInvocation', 'PostInvocation', 'Stop'):
+                cmd = hooks['agy-desktop-status-tracker'][event][0]['command']
+                self.assertEqual(cmd, r'.\sidecars\status\agy-desktop-backend.exe hook')
+
+            # Standalone plugin doctor should run cleanly and report plugin scope.
+            doc = self._run_ps(pkg / 'install.ps1', ['-Doctor', '-Json'], env=env)
+            doc_data = json.loads(doc.stdout)
+            self.assertEqual(doc_data['scope'], 'plugin')
+            self.assertFalse(doc_data['complete'])
+            self.assertNotIn('hooks_invalid_windows_path', doc_data['codes'])
+
+            # Uninstall removes the plugin directory.
+            uninst = self._run_ps(pkg / 'install.ps1', ['-Uninstall'], env=env)
+            self.assertEqual(uninst.returncode, 0, uninst.stdout + uninst.stderr)
+            self.assertFalse(installed.exists())
+
+    def test_root_installer_remote_zip_checksum_and_uninstall(self):
+        import hashlib
+        import zipfile
+
+        stub = self._stub_exe()
+        with tempfile.TemporaryDirectory(prefix='agy-win-remote-') as tmp:
+            base = Path(tmp)
+            release = base / 'release'
+            release.mkdir()
+
+            cli_zip = release / 'agy-statusline-windows-x64.zip'
+            with zipfile.ZipFile(cli_zip, 'w') as zf:
+                zf.write(stub, 'agy-statusline.exe')
+
+            plugin_zip = release / 'agy-desktop-status-plugin.zip'
+            with zipfile.ZipFile(plugin_zip, 'w') as zf:
+                for rel in ('plugin.json', 'hooks.json', 'install.ps1', 'sidecars/status/sidecar.json'):
+                    zf.write(ROOT / 'desktop-panel' / rel, f'agy-desktop-status/{rel}')
+                zf.write(stub, 'agy-desktop-status/bin/windows-x64/agy-desktop-backend.exe')
+
+            sums = []
+            for asset in (cli_zip, plugin_zip):
+                digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+                sums.append(f'{digest}  {asset.name}\n')
+            (release / 'SHA256SUMS.txt').write_text(''.join(sums), encoding='utf-8')
+
+            home = base / 'home'
+            home.mkdir()
+            env = dict(
+                os.environ,
+                USERPROFILE=str(home),
+                HOME=str(home),
+                AGY_STATUSLINE_RELEASE_BASE=release.as_uri(),
+            )
+            # Execute root install.ps1 via Invoke-Expression (simulates `irm | iex`, no $PSScriptRoot).
+            runner = base / 'run_remote.ps1'
+            runner.write_text(f"Get-Content -Raw -Encoding UTF8 '{str(ROOT / 'install.ps1')}' | Invoke-Expression\n", encoding='utf-8')
+            proc = self._run_ps(runner, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertTrue((home / '.gemini' / 'antigravity-cli' / 'agy-statusline.exe').is_file())
+            self.assertTrue((home / '.gemini' / 'config' / 'plugins' / 'agy-desktop-status' / 'sidecars' / 'status' / 'agy-desktop-backend.exe').is_file())
+            self.assertTrue((home / '.gemini' / 'agy-statusline' / 'config.json').is_file())
+
+            # Tampered checksum must abort installation.
+            (release / 'SHA256SUMS.txt').write_text('0' * 64 + '  agy-statusline-windows-x64.zip\n', encoding='utf-8')
+            bad = self._run_ps(runner, env=env)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn('Checksum mismatch', bad.stdout + bad.stderr)
+
+            # Uninstall preserves config.json while removing binaries.
+            uninst = self._run_ps(ROOT / 'install.ps1', ['-Uninstall'], env=env)
+            self.assertEqual(uninst.returncode, 0, uninst.stdout + uninst.stderr)
+            self.assertFalse((home / '.gemini' / 'antigravity-cli' / 'agy-statusline.exe').exists())
+            self.assertFalse((home / '.gemini' / 'config' / 'plugins' / 'agy-desktop-status').exists())
+            self.assertTrue((home / '.gemini' / 'agy-statusline' / 'config.json').is_file())
 
 
 if __name__ == '__main__':

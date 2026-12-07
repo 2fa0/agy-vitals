@@ -88,11 +88,11 @@ class NativeTests(unittest.TestCase):
         return ['--desktop-root', str(self.root), '--data-dir', str(self.data)]
 
     def snapshot(self, cid=CID):
-        p = subprocess.run([str(BINARY), 'status', '--conversation-id', cid, *self.args()], env=self.env, text=True, capture_output=True, check=True)
+        p = subprocess.run([str(BINARY), 'status', '--conversation-id', cid, *self.args()], env=self.env, text=True, encoding='utf-8', capture_output=True, check=True)
         return json.loads(p.stdout)
 
     def worker(self):
-        p = subprocess.Popen([str(BINARY), '--serve', *self.args()], env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p = subprocess.Popen([str(BINARY), '--serve', *self.args()], env=self.env, text=True, encoding='utf-8', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.processes.append(p)
         return p
 
@@ -103,7 +103,7 @@ class NativeTests(unittest.TestCase):
 
     def transcript(self, rows):
         self.log.parent.mkdir(parents=True, exist_ok=True)
-        self.log.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        self.log.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
 
     def database(self, entries=(None,), wal=False):
         db = sqlite3.connect(self.path)
@@ -136,7 +136,7 @@ class NativeTests(unittest.TestCase):
         env = dict(self.env, ANTIGRAVITY_EXECUTABLE_DATA_DIR=str(self.root / 'sidecar_data' / 'agy-desktop-status' / 'status' / 'data'))
         env.pop('AGY_DESKTOP_DATA_DIR', None)
         env.pop('PLUGIN_DATA', None)
-        proc = subprocess.run([str(BINARY), 'status'], env=env, capture_output=True, text=True, check=True)
+        proc = subprocess.run([str(BINARY), 'status'], env=env, capture_output=True, text=True, encoding='utf-8', check=True)
         self.assertEqual(json.loads(proc.stdout)['conversationId'], CID)
 
     def test_data_directory_resolves_custom_cli_root_without_environment(self):
@@ -146,7 +146,7 @@ class NativeTests(unittest.TestCase):
         for key in ('AGY_DESKTOP_DATA_DIR', 'ANTIGRAVITY_EXECUTABLE_DATA_DIR'):
             env.pop(key, None)
         proc = subprocess.run([str(BINARY), 'status-brief', '--data-dir', str(self.data)],
-                              env=env, capture_output=True, text=True, check=True)
+                              env=env, capture_output=True, text=True, encoding='utf-8', check=True)
         self.assertTrue(json.loads(proc.stdout)['found'])
 
     def test_cli_status_preserves_per_session_terminal_identity(self):
@@ -470,7 +470,7 @@ class NativeTests(unittest.TestCase):
         for ext in ('-wal', '-shm'):
             Path(str(db_path) + ext).unlink(missing_ok=True)
         env = dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root), AGY_STATUSLINE_QUOTA_FILE=str(self.root / 'quota.json'))
-        out = subprocess.run([str(cli)], input=json.dumps({'conversation_id': CID}), env=env, text=True, capture_output=True, check=True)
+        out = subprocess.run([str(cli)], input=json.dumps({'conversation_id': CID}), env=env, text=True, encoding='utf-8', capture_output=True, check=True)
         self.assertIn('Last avg speed: 60 token/s', out.stdout)
 
     def test_cli_themes_auto_no_color_narrow_wrap_and_fifo_safety(self):
@@ -496,7 +496,7 @@ class NativeTests(unittest.TestCase):
 
         def run_cli(extra_env):
             return subprocess.run([str(cli)], input=payload, env=dict(base_env, **extra_env),
-                                  text=True, capture_output=True, check=True, timeout=2).stdout
+                                  text=True, encoding='utf-8', capture_output=True, check=True, timeout=2).stdout
 
         # Explicit light config overrides NO_COLOR=1, and empty AGY_STATUSLINE_SETTINGS falls back to default config.
         default_cfg = self.root / '.gemini' / 'agy-statusline' / 'config.json'
@@ -589,7 +589,7 @@ class NativeTests(unittest.TestCase):
 
     def test_hook_preserves_metadata_limits_sessions_and_allows_stop(self):
         def invoke(data):
-            p = subprocess.run([str(BINARY), 'hook', *self.args()], env=self.env, input=json.dumps(data), text=True, capture_output=True, check=True)
+            p = subprocess.run([str(BINARY), 'hook', *self.args()], env=self.env, input=json.dumps(data), text=True, encoding='utf-8', capture_output=True, check=True)
             return json.loads(p.stdout)
         invoke({'conversationId': CID, 'hookEventName': 'SessionStart', 'modelName': 'demo', 'cwd': '/project'})
         self.assertEqual(invoke({'conversationId': CID, 'hookEventName': 'Stop'}), {'decision': 'allow'})
@@ -614,7 +614,7 @@ class NativeTests(unittest.TestCase):
         procs = []
         for patch in patches:
             proc = subprocess.Popen([str(BINARY), 'settings-patch', *self.args()], env=self.env,
-                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8')
             self.processes.append(proc)
             proc.stdin.write(json.dumps(patch)); proc.stdin.close(); proc.stdin = None
             procs.append(proc)
@@ -699,7 +699,7 @@ class NativeTests(unittest.TestCase):
             s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]
         token = secrets.token_hex(8)
         env = dict(self.env, ANTIGRAVITY_SIDECAR_UI_TOKEN=token)
-        p = subprocess.Popen([str(BINARY), 'serve', '--port', str(port), *self.args()], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p = subprocess.Popen([str(BINARY), 'serve', '--port', str(port), *self.args()], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8')
         self.processes.append(p)
         self.assertIn('listening on 127.0.0.1:', p.stderr.readline())
         url = f'http://127.0.0.1:{port}'
@@ -710,7 +710,7 @@ class NativeTests(unittest.TestCase):
             # The binary embeds dist/index.html at compile time; if the file was
             # rebuilt without rebuilding the backend it silently serves the old UI.
             served = html.replace('<script src="/preload.js"></script>', '', 1)
-            self.assertEqual(served, (PANEL / 'dist' / 'index.html').read_text(),
+            self.assertEqual(served, (PANEL / 'dist' / 'index.html').read_text(encoding='utf-8'),
                              'the backend embeds a stale bundle: run desktop-panel/build.sh')
         with request('/preload.js') as r:
             self.assertIn('X-Sidecar-Token', r.read().decode())
@@ -1016,7 +1016,7 @@ class NativeTests(unittest.TestCase):
                                'cache_read_tokens': 90, 'output_tokens': 5, 'content': 'x' * 800}) + '\n'
         data = ''.join(row(10) for _ in range(1300))
         self.log.parent.mkdir(parents=True, exist_ok=True)
-        self.log.write_text(data)
+        self.log.write_bytes(data.encode())
         proc = self.worker()
         base = self.query(proc)['sessionUsage']
         needle = '"input_tokens": 10'

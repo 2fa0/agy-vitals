@@ -24,7 +24,7 @@ Two independent deliverables share one telemetry core:
 
 | Item | Path |
 | :--- | :--- |
-| CLI binary | `~/.gemini/antigravity-cli/agy-statusline` |
+| CLI binary | `~/.gemini/antigravity-cli/agy-statusline` (Windows: `%USERPROFILE%\.gemini\antigravity-cli\agy-statusline.exe`) |
 | CLI statusline config | `~/.gemini/antigravity-cli/settings.json` (`statusLine`) |
 | Panel plugin | `~/.gemini/config/plugins/agy-desktop-status/` |
 | Panel settings (preserved on uninstall) | `~/.gemini/agy-statusline/config.json` |
@@ -34,7 +34,7 @@ Two independent deliverables share one telemetry core:
 ## Install / upgrade / remove
 
 ```sh
-# all components (also works via `curl … | bash -s -- …`)
+# macOS / Linux (also works via `curl … | bash -s -- …`)
 ./install.sh
 ./install.sh --cli-only
 ./install.sh --panel-only
@@ -47,7 +47,17 @@ Two independent deliverables share one telemetry core:
 ./install.sh --uninstall
 ```
 
-`--doctor --json` is the contract to branch on. Exit code is `0` only when `ok` is `true`.
+```powershell
+# Windows (PowerShell; also works remotely via `irm …/install.ps1 | iex`)
+.\install.ps1
+.\install.ps1 -CliOnly
+.\install.ps1 -PanelOnly
+.\install.ps1 -Doctor
+.\install.ps1 -Doctor -Json
+.\install.ps1 -Uninstall
+```
+
+`--doctor --json` (and `-Doctor -Json` on Windows) is the contract to branch on. Exit code is `0` only when `ok` is `true`.
 
 | Code | Meaning / action |
 | :--- | :--- |
@@ -58,6 +68,7 @@ Two independent deliverables share one telemetry core:
 | `version_mismatch` | `plugin.json` and the bundled backend disagree; reinstall the panel |
 | `mdm_requires_developer_id` | Managed Mac rejects ad-hoc builds; needs IT allow-listing by CDHash |
 | `statusline_not_configured` | CLI installed but `settings.json` has no `statusLine` |
+| `hooks_invalid_windows_path` | Windows `hooks.json` uses `./` which fails under `cmd /c`; reinstall with `install.ps1` |
 
 ## Configure without restarting
 

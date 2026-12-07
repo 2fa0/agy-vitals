@@ -567,8 +567,8 @@ PLATFORM="$(detect_platform)"
 if [[ -z "${PLATFORM}" && -z "${LOCAL_ROOT}" ]]; then
   die "尚不支持 $(uname -s) $(uname -m) 的原生发布包。
      macOS 目前仅提供 Apple Silicon 产物（Intel Mac 请从源码构建）；
-     Windows 请使用 PowerShell 安装脚本：
-     https://raw.githubusercontent.com/${REPO_SLUG}/main/desktop-panel/install.ps1"
+     Windows 请在 PowerShell 中运行一键安装：
+     irm https://raw.githubusercontent.com/${REPO_SLUG}/main/install.ps1 | iex"
 fi
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agy-statusline-install.XXXXXX")"

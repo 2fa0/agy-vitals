@@ -37,8 +37,8 @@ def node_binary():
 class AssetDriftTests(unittest.TestCase):
     def test_manifest_covers_bundle_and_sources(self):
         """Editing ui/src without rebuilding breaks the source hashes here."""
-        manifest = json.loads(MANIFEST.read_text())
-        self.assertEqual(manifest['version'], (ROOT / 'VERSION').read_text().strip())
+        manifest = json.loads(MANIFEST.read_text(encoding='utf-8'))
+        self.assertEqual(manifest['version'], (ROOT / 'VERSION').read_text(encoding='utf-8').strip())
         bundle = manifest['bundle']
         self.assertEqual(sha256(PANEL / bundle['path']), bundle['sha256'])
         self.assertEqual((PANEL / bundle['path']).stat().st_size, bundle['bytes'])
@@ -66,7 +66,7 @@ class AssetDriftTests(unittest.TestCase):
 
     def test_bundle_has_no_external_asset_references(self):
         """The panel must stay a self-contained file the binary can embed."""
-        html = (PANEL / 'dist' / 'index.html').read_text()
+        html = (PANEL / 'dist' / 'index.html').read_text(encoding='utf-8')
         for bad in ('<link rel="stylesheet"', ' src="http', ' src="//', 'url(http'):
             self.assertNotIn(bad, html)
         self.assertIn('<script>', html)

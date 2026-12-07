@@ -181,9 +181,9 @@ fn querySpeed(target: [:0]const u8, flags: c_int, err_out: *c_int, speed_out: *?
 fn lastSpeed(allocator: Allocator, id: []const u8) ?f64 {
     if (id.len != 36) return null;
     for (id) |ch| if (!std.ascii.isHex(ch) and ch != '-') { return null; };
-    const home = std.process.getEnvVarOwned(allocator, "HOME") catch
-        std.process.getEnvVarOwned(allocator, "USERPROFILE") catch return null;
-    const path = std.fmt.allocPrint(allocator, "{s}/.gemini/antigravity-cli/conversations/{s}.db", .{ home, id }) catch return null;
+    const home = common.home(allocator) catch return null;
+    const db_name = std.fmt.allocPrint(allocator, "{s}.db", .{id}) catch return null;
+    const path = common.join(allocator, &.{ home, ".gemini", "antigravity-cli", "conversations", db_name }) catch return null;
     const path_z = allocator.dupeZ(u8, path) catch return null;
     var err: c_int = 0;
     var speed: ?f64 = null;
@@ -301,12 +301,12 @@ fn updateSessionStats(file: std.fs.File, previous: ?SessionCache) !SessionCache 
 fn sessionStats(allocator: Allocator, id: []const u8) ?SessionStats {
     if (id.len != 36) return null;
     for (id) |ch| if (!std.ascii.isHex(ch) and ch != '-') { return null; };
-    const home = std.process.getEnvVarOwned(allocator, "HOME") catch
-        std.process.getEnvVarOwned(allocator, "USERPROFILE") catch return null;
-    const path = std.fmt.allocPrint(allocator, "{s}/.gemini/antigravity-cli/brain/{s}/.system_generated/logs/transcript.jsonl", .{home, id}) catch return null;
+    const home = common.home(allocator) catch return null;
+    const path = common.join(allocator, &.{ home, ".gemini", "antigravity-cli", "brain", id, ".system_generated", "logs", "transcript.jsonl" }) catch return null;
     const file = std.fs.cwd().openFile(path, .{}) catch return null;
     defer file.close();
-    const cache_path = std.fmt.allocPrint(allocator, "{s}/.gemini/agy-statusline/sessions/{s}.json", .{home, id}) catch return null;
+    const cache_name = std.fmt.allocPrint(allocator, "{s}.json", .{id}) catch return null;
+    const cache_path = common.join(allocator, &.{ home, ".gemini", "agy-statusline", "sessions", cache_name }) catch return null;
     const raw = std.fs.cwd().readFileAlloc(allocator, cache_path, 4096) catch null;
     const previous = if (raw) |data| std.json.parseFromSlice(SessionCache, allocator, data, .{}) catch null else null;
     const cache = updateSessionStats(file, if (previous) |p| p.value else null) catch return null;
@@ -314,10 +314,7 @@ fn sessionStats(allocator: Allocator, id: []const u8) ?SessionStats {
         // A failed cache write must not hide otherwise readable statistics.
         var out = std.ArrayList(u8).init(allocator);
         std.json.stringify(cache, .{}, out.writer()) catch return cache.stats;
-        var dest = std.fs.cwd().atomicFile(cache_path, .{ .make_path = true }) catch return cache.stats;
-        defer dest.deinit();
-        dest.file.writeAll(out.items) catch return cache.stats;
-        dest.finish() catch return cache.stats;
+        common.writeAtomic(cache_path, out.items) catch return cache.stats;
     }
     return cache.stats;
 }
@@ -516,10 +513,9 @@ fn quotaCachePath(allocator: Allocator) ?[]const u8 {
     if (std.process.getEnvVarOwned(allocator, "AGY_STATUSLINE_QUOTA_FILE")) |path| {
         if (path.len > 0) return path;
     } else |_| {}
-    const home = std.process.getEnvVarOwned(allocator, "HOME") catch
-        std.process.getEnvVarOwned(allocator, "USERPROFILE") catch return null;
+    const home = common.home(allocator) catch return null;
     if (home.len == 0) return null;
-    return std.fmt.allocPrint(allocator, "{s}/.gemini/agy-statusline/quota.json", .{home}) catch null;
+    return common.join(allocator, &.{ home, ".gemini", "agy-statusline", "quota.json" }) catch null;
 }
 
 fn writeQuotaSnapshot(allocator: Allocator, quota: ?std.json.ArrayHashMap(QuotaBucket)) void {
@@ -548,10 +544,7 @@ fn writeQuotaSnapshot(allocator: Allocator, quota: ?std.json.ArrayHashMap(QuotaB
     std.json.stringify(QuotaCache{ .observed_at = now, .buckets = buckets.items }, .{ .emit_null_optional_fields = false }, out.writer()) catch return;
 
     const path = quotaCachePath(allocator) orelse return;
-    var file = std.fs.cwd().atomicFile(path, .{ .make_path = true }) catch return;
-    defer file.deinit();
-    file.file.writeAll(out.items) catch return;
-    file.finish() catch return;
+    common.writeAtomic(path, out.items) catch return;
 }
 
 const CliPalette = struct {

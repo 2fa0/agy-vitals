@@ -38,24 +38,44 @@
 
 ## 傻瓜式安装与使用
 
-### 方式 A：一行命令自动安装（推荐，macOS / Linux）
+### 方式 A：一行命令自动安装（推荐，macOS / Linux / Windows）
+
+**macOS / Linux：**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | bash
 ```
 
+**Windows (PowerShell)：**
+
+```powershell
+irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.ps1 | iex
+```
+
 这是仓库根目录的 **统一安装器**，默认同时装好 CLI 状态栏和本面板插件；只装面板用：
 
 ```sh
+# macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | bash -s -- --panel-only
 ```
 
-它会下载对应平台的原生后台、按 `SHA256SUMS.txt` 校验完整性、剥掉解包文件上的 `com.apple.quarantine`（并回读确认），然后用 `agy-desktop-backend --version` 自检——如果被 Gatekeeper 拦截，你会当场看到错误和修复命令，而不是一个白屏面板。升级就是再跑一次同一条命令。
+```powershell
+# Windows (PowerShell)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.ps1))) -PanelOnly
+```
+
+它会自动下载对应平台的原生后台、按 `SHA256SUMS.txt` 校验完整性、清除下载隔离标记（macOS 剥除 `com.apple.quarantine`、Windows 自动 `Unblock-File` 并修正 `hooks.json` 的 `cmd /c` 路径），然后用 `agy-desktop-backend --version` 自检。升级就是再跑一次同一条命令。
 
 只想装插件本身（不装 CLI 状态栏）也可以直接用插件自带的安装脚本：
 
 ```sh
+# macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/desktop-panel/install.sh | bash
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/desktop-panel/install.ps1 | iex
 ```
 
 ### 方式 B：从 Release 压缩包或本地目录安装
@@ -77,9 +97,17 @@ curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/desktop-panel/
 ### 面板白屏或装不上时
 
 ```sh
+# macOS / Linux
 ./install.sh --doctor        # 仓库根目录或 desktop-panel/ 目录下均可
 # 或
 curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | bash -s -- --doctor
+```
+
+```powershell
+# Windows (PowerShell)
+.\install.ps1 -Doctor
+# 或远程运行
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.ps1))) -Doctor
 ```
 
 会打印平台、插件目录、`quarantine` 状态、代码签名、签名完整性、二进制自检，以及系统安全环境（Gatekeeper 开关、是否受 MDM 纳管、是否被要求 Developer ID）。macOS 上最常见的几个原因：
