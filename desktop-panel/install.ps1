@@ -91,12 +91,12 @@ function Resolve-FileUri([string]$Url) {
 }
 
 function Expand-ZipArchive([string]$ZipPath, [string]$DestDir) {
-    $prevProgress = $ProgressPreference
-    $ProgressPreference = "SilentlyContinue"
+    $prevProgress = $global:ProgressPreference
+    $global:ProgressPreference = "SilentlyContinue"
     try {
         Expand-Archive -Path $ZipPath -DestinationPath $DestDir -Force
     } finally {
-        $ProgressPreference = $prevProgress
+        $global:ProgressPreference = $prevProgress
     }
 }
 
@@ -107,12 +107,12 @@ function Fetch-File([string]$Url, [string]$Dest) {
         Copy-Item -Path $localPath -Destination $Dest -Force
         return
     }
-    $prevProgress = $ProgressPreference
-    $ProgressPreference = "SilentlyContinue"
+    $prevProgress = $global:ProgressPreference
+    $global:ProgressPreference = "SilentlyContinue"
     try {
         Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Dest
     } finally {
-        $ProgressPreference = $prevProgress
+        $global:ProgressPreference = $prevProgress
     }
 }
 
@@ -176,34 +176,37 @@ function Set-WindowsBackendCommands([string]$PluginDir) {
     Write-Utf8Text $HooksPath $HooksFixed
 }
 
+function Copy-DirectoryMerge([string]$SourceDir, [string]$DestDir, [string[]]$ExcludeNames = @()) {
+    New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
+    Get-ChildItem -Path $SourceDir -Force | ForEach-Object {
+        if ($ExcludeNames -contains $_.Name) { return }
+        if ($_.Name -like "*.obj" -or $_.Name -like "*.pdb" -or $_.Name -like "*.old.*") { return }
+        $Dest = Join-Path $DestDir $_.Name
+        if ($_.PSIsContainer) {
+            Copy-DirectoryMerge $_.FullName $Dest $ExcludeNames
+        } elseif ($_.Name -like "*.exe") {
+            Install-WindowsBinary $_.FullName $Dest
+        } else {
+            Copy-Item -Path $_.FullName -Destination $Dest -Force
+        }
+    }
+}
+
 function Copy-PluginTree([string]$SourceDir, [string]$DestDir) {
     New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
     Get-ChildItem -Path $SourceDir -Force | Where-Object {
-        $_.Name -notin @("node_modules", "__pycache__", "tests", ".DS_Store", "macos-notch")
+        $_.Name -notin @("node_modules", "__pycache__", "tests", ".DS_Store", "macos-notch", "VERSION", ".zig-cache") -and
+        $_.Name -notlike "*.obj" -and $_.Name -notlike "*.pdb" -and $_.Name -notlike "*.old.*"
     } | ForEach-Object {
         $Dest = Join-Path $DestDir $_.Name
         if ($_.PSIsContainer) {
             if ($_.Name -eq "ui") {
-                New-Item -ItemType Directory -Force -Path $Dest | Out-Null
-                Get-ChildItem -Path $_.FullName -Force | Where-Object { $_.Name -ne "node_modules" } |
-                    Copy-Item -Destination $Dest -Recurse -Force
-            } elseif ($_.Name -eq "sidecars") {
-                $statusSrc = Join-Path $_.FullName "status"
-                $statusDst = Join-Path $Dest "status"
-                New-Item -ItemType Directory -Force -Path $statusDst | Out-Null
-                if (Test-Path $statusSrc) {
-                    Get-ChildItem -Path $statusSrc -Force | ForEach-Object {
-                        $itemDst = Join-Path $statusDst $_.Name
-                        if ($_.Name -like "*.exe") {
-                            Install-WindowsBinary $_.FullName $itemDst
-                        } else {
-                            Copy-Item -Path $_.FullName -Destination $itemDst -Recurse -Force
-                        }
-                    }
-                }
+                Copy-DirectoryMerge $_.FullName $Dest @("node_modules")
             } else {
-                Copy-Item -Path $_.FullName -Destination $Dest -Recurse -Force
+                Copy-DirectoryMerge $_.FullName $Dest
             }
+        } elseif ($_.Name -like "*.exe") {
+            Install-WindowsBinary $_.FullName $Dest
         } else {
             Copy-Item -Path $_.FullName -Destination $Dest -Force
         }

@@ -137,12 +137,12 @@ function Resolve-FileUri([string]$Url) {
 }
 
 function Expand-ZipArchive([string]$ZipPath, [string]$DestDir) {
-    $prevProgress = $ProgressPreference
-    $ProgressPreference = "SilentlyContinue"
+    $prevProgress = $global:ProgressPreference
+    $global:ProgressPreference = "SilentlyContinue"
     try {
         Expand-Archive -Path $ZipPath -DestinationPath $DestDir -Force
     } finally {
-        $ProgressPreference = $prevProgress
+        $global:ProgressPreference = $prevProgress
     }
 }
 
@@ -155,12 +155,12 @@ function Fetch-File([string]$Url, [string]$Dest) {
         Copy-Item -Path $localPath -Destination $Dest -Force
         return
     }
-    $prevProgress = $ProgressPreference
-    $ProgressPreference = "SilentlyContinue"
+    $prevProgress = $global:ProgressPreference
+    $global:ProgressPreference = "SilentlyContinue"
     try {
         Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Dest
     } finally {
-        $ProgressPreference = $prevProgress
+        $global:ProgressPreference = $prevProgress
     }
 }
 

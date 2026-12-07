@@ -400,6 +400,16 @@ class WindowsInstallerTests(unittest.TestCase):
             self.assertFalse(doc_data['complete'])
             self.assertNotIn('hooks_invalid_windows_path', doc_data['codes'])
 
+            # Re-install while the backend exe is open/locked to exercise the in-place overlay path;
+            # subdirectories must merge cleanly without nesting (e.g. dist/dist or ui/src/src).
+            backend_exe = installed / 'sidecars' / 'status' / 'agy-desktop-backend.exe'
+            with backend_exe.open('rb'):
+                reinst = self._run_ps(pkg / 'install.ps1', env=env)
+            self.assertEqual(reinst.returncode, 0, reinst.stdout + reinst.stderr)
+            self.assertFalse((installed / 'dist' / 'dist').exists())
+            self.assertFalse((installed / 'ui' / 'src' / 'src').exists())
+            self.assertTrue((installed / 'dist' / 'index.html').is_file())
+
             # Uninstall removes the plugin directory.
             uninst = self._run_ps(pkg / 'install.ps1', ['-Uninstall'], env=env)
             self.assertEqual(uninst.returncode, 0, uninst.stdout + uninst.stderr)

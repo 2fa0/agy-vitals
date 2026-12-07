@@ -40,14 +40,14 @@ if (!(Test-Path $SqliteC)) {
     $zipPath = Join-Path $cacheParent "sqlite-amalgamation-$SqliteVersion.zip"
     $url = "https://www.sqlite.org/2025/sqlite-amalgamation-$SqliteVersion.zip"
     Write-Host "Downloading SQLite amalgamation from $url ..."
-    $prevProgress = $ProgressPreference
-    $ProgressPreference = "SilentlyContinue"
+    $prevProgress = $global:ProgressPreference
+    $global:ProgressPreference = "SilentlyContinue"
     try {
         Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zipPath
+        Expand-Archive -Path $zipPath -DestinationPath $cacheParent -Force
     } finally {
-        $ProgressPreference = $prevProgress
+        $global:ProgressPreference = $prevProgress
     }
-    Expand-Archive -Path $zipPath -DestinationPath $cacheParent -Force
     Remove-Item -Force $zipPath -ErrorAction SilentlyContinue
 }
 
