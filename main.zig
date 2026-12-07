@@ -578,6 +578,14 @@ const CliPalette = struct {
         .claude = "",
         .fill_background = false,
     };
+    const ansi: CliPalette = .{
+        .base = "",
+        .low_speed = "\x1b[1m",
+        .gemini = "\x1b[34m",
+        .argon = "\x1b[36m",
+        .claude = "\x1b[33m",
+        .fill_background = false,
+    };
     const no_color: CliPalette = .{
         .base = "",
         .low_speed = "",
@@ -632,6 +640,7 @@ fn resolveCliPalette(theme_raw: []const u8, colorfgbg: ?[]const u8, no_color_env
     if (std.ascii.eqlIgnoreCase(theme, "light")) return CliPalette.light;
     if (std.ascii.eqlIgnoreCase(theme, "dark")) return CliPalette.dark;
     if (std.ascii.eqlIgnoreCase(theme, "plain")) return CliPalette.plain;
+    if (std.ascii.eqlIgnoreCase(theme, "ansi")) return CliPalette.ansi;
     if (no_color_env) |v| {
         if (v.len > 0) return CliPalette.no_color;
     }
@@ -930,10 +939,11 @@ test "wrapped quota starts at the left edge with the light palette" {
     try std.testing.expectEqual(width, visibleLen(second));
 }
 
-test "cli theme resolution supports auto, plain, and NO_COLOR" {
+test "cli theme resolution supports auto, plain, ansi, and NO_COLOR" {
     // Explicit cli.theme overrides global NO_COLOR per no-color.org.
     try std.testing.expectEqualDeep(CliPalette.light, resolveCliPalette("light", "15;0", "1"));
     try std.testing.expectEqualDeep(CliPalette.plain, resolveCliPalette(" PLAIN ", "0;15", "1"));
+    try std.testing.expectEqualDeep(CliPalette.ansi, resolveCliPalette(" ANSI ", "0;15", "1"));
     try std.testing.expectEqualDeep(CliPalette.dark, resolveCliPalette("DARK", "0;15", "1"));
     try std.testing.expectEqualDeep(CliPalette.no_color, resolveCliPalette("auto", "0;15", "1"));
     try std.testing.expectEqualDeep(CliPalette.no_color, resolveCliPalette("", "15;0", "1"));
@@ -983,6 +993,41 @@ test "plain and NO_COLOR wrap cleanly within narrow widths without ANSI leaks" {
     try writeStatusLine(a, nc_40.writer(), nc_metrics, full_quota, CliPalette.no_color, nc_color, 40);
     try std.testing.expect(std.mem.indexOfScalar(u8, nc_40.items, '\x1b') == null);
     try std.testing.expectEqualStrings("Ctx: -- | 49 tok/s | Cache: --\nGemini 100% / 100% | Argon 100% / 100%\nClaude 100% / 100%\n", nc_40.items);
+}
+
+test "ansi theme colors quota chips with foreground ANSI codes and no background fill" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const full_quota: QuotaSummary = .{
+        .gemini = .{ .h5 = 1, .weekly = 1 },
+        .argon = .{ .h5 = 1, .weekly = 1 },
+        .claude = .{ .h5 = 1, .weekly = 1 },
+    };
+
+    const normal_color = CliPalette.ansi.metricsColor(60);
+    const normal_metrics = try renderMetrics(a, .{}, 60, normal_color, 140);
+    var ansi_wide = std.ArrayList(u8).init(a);
+    try writeStatusLine(a, ansi_wide.writer(), normal_metrics, .{ .gemini = .{ .h5 = 0.98 }, .argon = .{ .weekly = 1 }, .claude = .{ .h5 = 0.85 } }, CliPalette.ansi, normal_color, 140);
+    try std.testing.expectEqualStrings(
+        "Cache hit: -- | Ctx: -- | Last avg speed: 60 token/s | \x1b[34mGemini 98%\x1b[0m | \x1b[36mArgon 100%\x1b[0m | \x1b[33mClaude 85%\x1b[0m\n",
+        ansi_wide.items,
+    );
+
+    // At 58 columns, 3 full quota groups switch separator from " | " to " " while keeping resets clean.
+    const low_color = CliPalette.ansi.metricsColor(49);
+    const low_metrics = try renderMetrics(a, .{}, 49, low_color, 58);
+    var ansi_58 = std.ArrayList(u8).init(a);
+    try writeStatusLine(a, ansi_58.writer(), low_metrics, full_quota, CliPalette.ansi, low_color, 58);
+    var a58_lines = std.mem.splitScalar(u8, ansi_58.items, '\n');
+    const a58_first = a58_lines.next().?;
+    const a58_quota = a58_lines.next().?;
+    try std.testing.expectEqualStrings("\x1b[1mCache hit: -- | Ctx: -- | Last avg speed: 49 token/s\x1b[0m", a58_first);
+    try std.testing.expectEqualStrings(
+        "\x1b[34mGemini 100% / 100%\x1b[0m \x1b[36mArgon 100% / 100%\x1b[0m \x1b[33mClaude 100% / 100%\x1b[0m",
+        a58_quota,
+    );
+    try std.testing.expect(visibleLen(a58_quota) <= 58);
 }
 
 test "transcript totals and width-aware session metrics" {

@@ -151,7 +151,7 @@ curl -fsSL https://raw.githubusercontent.com/2fa0/agy-vitals/main/install.sh | b
 - `layout`：`compact` 仅显示状态胶囊；`detailed` 额外展示完整原因行。
 - `pollSec`：`0` 表示自适应轮询（生成中 `1s`，活跃 `3–10s`，空闲 `15s`，隐藏时暂停）。
 - `modules`：可逐项关闭不需要的模块（关闭 `quota` 后连额度文件都不会读取）。
-- `cli.theme`：支持 `auto`（默认，优先响应 `NO_COLOR`，再按终端 `COLORFGBG` 颜色索引启发式识别浅色背景并保守回退 `dark`）、`dark`、`light`（浅色终端 256 色预设）或 `plain`（沿用终端默认前景色、无背景色块、低速以粗体标记）。显式配置 `dark`/`light`/`plain` 时优先级高于 `NO_COLOR`。下次刷新 CLI 状态栏时生效。若只安装了 CLI，可新建此文件并写入 `{"cli":{"theme":"light"}}`。设置非空的 `AGY_STATUSLINE_SETTINGS` 可指定其他配置路径。
+- `cli.theme`：支持 `auto`（默认，优先响应 `NO_COLOR`，再按终端 `COLORFGBG` 颜色索引启发式识别浅色背景并保守回退 `dark`）、`dark`、`light`（浅色终端 256 色预设）、`plain`（沿用终端默认前景色、无背景色块、低速以粗体标记）或 `ansi`（与 `plain` 同样保持透明背景、无背景色块，仅对 Gemini / Argon / Claude 额度组使用标准 16 色 ANSI 前景色高亮）。显式配置 `dark`/`light`/`plain`/`ansi` 时优先级高于 `NO_COLOR`。下次刷新 CLI 状态栏时生效。若只安装了 CLI，可新建此文件并写入 `{"cli":{"theme":"light"}}`。设置非空的 `AGY_STATUSLINE_SETTINGS` 可指定其他配置路径。
 
 ### 2. 手动下载 Releases 安装
 

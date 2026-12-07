@@ -151,7 +151,7 @@ Created on first install and hot-reloaded within one poll cycle without restarti
 - `layout`: `compact` shows the status chip only; `detailed` adds the full reason line below it.
 - `pollSec`: `0` uses adaptive polling (`1s` while streaming, `3–10s` active, `15s` idle, paused when hidden).
 - `modules`: toggle individual cards off (disabling `quota` skips reading `quota.json`).
-- `cli.theme`: `auto` (default — honors `NO_COLOR` first, then uses a `COLORFGBG` terminal color-index heuristic to pick `light` on light backgrounds and conservatively falls back to `dark`), `dark`, `light` (256-color palette for light terminals), or `plain` (terminal default foreground without background fill, using bold for low speed). Explicit `dark`/`light`/`plain` overrides `NO_COLOR`. Changes apply on the next CLI status line refresh. For a CLI-only install, create the file with `{"cli":{"theme":"light"}}`. Set a non-empty `AGY_STATUSLINE_SETTINGS` to use another config path.
+- `cli.theme`: `auto` (default — honors `NO_COLOR` first, then uses a `COLORFGBG` terminal color-index heuristic to pick `light` on light backgrounds and conservatively falls back to `dark`), `dark`, `light` (256-color palette for light terminals), `plain` (terminal default foreground without background fill, using bold for low speed), or `ansi` (same transparent background as `plain`, with standard 16-color ANSI foreground highlights for Gemini / Argon / Claude quota groups). Explicit `dark`/`light`/`plain`/`ansi` overrides `NO_COLOR`. Changes apply on the next CLI status line refresh. For a CLI-only install, create the file with `{"cli":{"theme":"light"}}`. Set a non-empty `AGY_STATUSLINE_SETTINGS` to use another config path.
 
 ### 2. Manual Release Install
 

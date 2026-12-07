@@ -532,6 +532,18 @@ class NativeTests(unittest.TestCase):
         for line in plain_out.splitlines():
             self.assertLessEqual(len(ansi_re.sub('', line)), 58)
 
+        # ansi uses standard foreground ANSI colors for quota chips without background fill and overrides NO_COLOR.
+        ansi_cfg = self.root / 'ansi.json'
+        ansi_cfg.write_text(json.dumps({'cli': {'theme': 'ansi'}}))
+        ansi_out = run_cli({'AGY_STATUSLINE_SETTINGS': str(ansi_cfg), 'NO_COLOR': '1'})
+        self.assertNotIn('48;5;', ansi_out)
+        self.assertNotIn('\x1b[44;', ansi_out)
+        self.assertIn('\x1b[34mGemini 100% / 100%\x1b[0m', ansi_out)
+        self.assertIn('\x1b[36mArgon 100% / 100%\x1b[0m', ansi_out)
+        self.assertIn('\x1b[33mClaude 100% / 100%\x1b[0m', ansi_out)
+        for line in ansi_out.splitlines():
+            self.assertLessEqual(len(ansi_re.sub('', line)), 58)
+
         # Non-regular config path (FIFO) must not block.
         if hasattr(os, 'mkfifo'):
             fifo = self.root / 'settings.fifo'
