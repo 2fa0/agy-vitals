@@ -165,7 +165,8 @@ function Set-WindowsBackendCommands([string]$PluginDir) {
     $SidecarPath = Join-Path $PluginDir "sidecars\status\sidecar.json"
     $Sidecar = (Read-Utf8Text $SidecarPath) | ConvertFrom-Json
     $Sidecar.command = "./agy-desktop-backend.exe"
-    Write-Utf8Text $SidecarPath (($Sidecar | ConvertTo-Json -Depth 20) + "`n")
+    $SidecarJson = (($Sidecar | ConvertTo-Json -Depth 20) -replace "`r`n", "`n") + "`n"
+    Write-Utf8Text $SidecarPath $SidecarJson
 
     # Windows runs hook commands via `cmd /c`, which rejects leading `./` forward slashes.
     $HooksPath = Join-Path $PluginDir "hooks.json"

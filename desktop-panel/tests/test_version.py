@@ -56,9 +56,9 @@ class VersionConsistency(unittest.TestCase):
     def _assert_binary_reports_version(self, binary, prefix):
         if not binary.exists():
             self.skipTest(f"{binary} not built")
-        out = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=30)
-        self.assertEqual(out.returncode, 0, f"{binary} --version failed: {out.stderr}")
-        self.assertEqual(out.stdout.strip(), f"{prefix} {VERSION}")
+        out = subprocess.run([str(binary), "--version"], capture_output=True, timeout=30)
+        self.assertEqual(out.returncode, 0, f"{binary} --version failed: {out.stderr.decode('utf-8', 'replace')}")
+        self.assertEqual(out.stdout, f"{prefix} {VERSION}\n".encode("utf-8"))
 
     def test_backend_reports_version(self):
         self._assert_binary_reports_version(BACKEND, "agy-desktop-backend")

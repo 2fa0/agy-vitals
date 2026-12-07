@@ -9,7 +9,7 @@ extern "c" fn signal(c_int, usize) usize;
 const html_bundle = @embedFile("dist/index.html");
 const bridge = @embedFile("ui/src/preload.js");
 /// Generated from the repository root VERSION file by build.sh.
-const version = @embedFile("VERSION");
+const version = std.mem.trim(u8, @embedFile("VERSION"), " \t\r\n");
 
 fn config(a: A, root_override: ?[]const u8, data_override: ?[]const u8) !telemetry.Config {
     const user_home = try c.home(a);

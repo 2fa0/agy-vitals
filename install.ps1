@@ -548,7 +548,8 @@ try {
   "debug": false
 }
 "@
-            Write-Utf8Text $SettingsFile ($defaultConfig + "`n")
+            $defaultConfigLf = ($defaultConfig -replace "`r`n", "`n") + "`n"
+            Write-Utf8Text $SettingsFile $defaultConfigLf
             Write-Ok "Wrote default config to $SettingsFile"
         }
     }

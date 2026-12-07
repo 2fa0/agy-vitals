@@ -5,7 +5,7 @@ const settings = @import("desktop-panel/native/settings.zig");
 const Allocator = std.mem.Allocator;
 
 /// Single source of truth: the repository root VERSION file.
-const version = @embedFile("VERSION");
+const version = std.mem.trim(u8, @embedFile("VERSION"), " \t\r\n");
 extern "c" fn sqlite3_open_v2([*:0]const u8, *?*anyopaque, c_int, ?[*:0]const u8) c_int;
 extern "c" fn sqlite3_close(?*anyopaque) c_int;
 extern "c" fn sqlite3_errcode(?*anyopaque) c_int;
