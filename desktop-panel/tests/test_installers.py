@@ -476,6 +476,92 @@ class WindowsInstallerTests(unittest.TestCase):
             self.assertFalse((home / '.gemini' / 'config' / 'plugins' / 'agy-desktop-status').exists())
             self.assertTrue((home / '.gemini' / 'agy-statusline' / 'config.json').is_file())
 
+    def test_remote_installers_work_in_constrained_language_and_restricted_policy(self):
+        import hashlib
+        import zipfile
+
+        stub = self._stub_exe()
+        with tempfile.TemporaryDirectory(prefix='agy-win-constrained-') as tmp:
+            base = Path(tmp)
+            release = base / 'release'
+            release.mkdir()
+
+            cli_zip = release / 'agy-statusline-windows-x64.zip'
+            with zipfile.ZipFile(cli_zip, 'w') as zf:
+                zf.write(stub, 'agy-statusline.exe')
+
+            plugin_zip = release / 'agy-desktop-status-plugin.zip'
+            with zipfile.ZipFile(plugin_zip, 'w') as zf:
+                for rel in ('plugin.json', 'hooks.json', 'sidecars/status/sidecar.json'):
+                    zf.write(ROOT / 'desktop-panel' / rel, f'agy-desktop-status/{rel}')
+                # Poison the archived install.ps1 to prove remote root install runs in-process
+                # without executing any downloaded .ps1 file from disk.
+                zf.writestr('agy-desktop-status/install.ps1', 'throw "should not invoke disk install.ps1"\n')
+                zf.write(stub, 'agy-desktop-status/bin/windows-x64/agy-desktop-backend.exe')
+
+            sums = []
+            for asset in (cli_zip, plugin_zip):
+                digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+                sums.append(f'{digest}  {asset.name}\n')
+            (release / 'SHA256SUMS.txt').write_text(''.join(sums), encoding='utf-8')
+
+            def run_constrained(script_path, home):
+                escaped = str(script_path).replace("'", "''")
+                command = (
+                    "if ($ExecutionContext.SessionState.LanguageMode -ne 'ConstrainedLanguage') "
+                    "{ throw ('Expected ConstrainedLanguage, got ' + $ExecutionContext.SessionState.LanguageMode) }; "
+                    f"Get-Content -Raw -Encoding UTF8 '{escaped}' | Invoke-Expression"
+                )
+                env = dict(
+                    os.environ,
+                    USERPROFILE=str(home),
+                    HOME=str(home),
+                    AGY_STATUSLINE_RELEASE_BASE=release.as_uri(),
+                    __PSLockdownPolicy='4',
+                )
+                return subprocess.run(
+                    ['powershell', '-NoProfile', '-ExecutionPolicy', 'Restricted', '-Command', command],
+                    env=env,
+                    text=True,
+                    encoding='utf-8',
+                    errors='replace',
+                    capture_output=True,
+                    timeout=60,
+                )
+
+            root_home = base / 'root-home'
+            root_home.mkdir()
+            proc = run_constrained(ROOT / 'install.ps1', root_home)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn('Checksum verified: agy-statusline-windows-x64.zip', proc.stdout)
+            self.assertIn('Checksum verified: agy-desktop-status-plugin.zip', proc.stdout)
+            self.assertNotIn('skipping checksum verification', proc.stdout + proc.stderr)
+            self.assertTrue((root_home / '.gemini' / 'antigravity-cli' / 'agy-statusline.exe').is_file())
+            plugin_dir = root_home / '.gemini' / 'config' / 'plugins' / 'agy-desktop-status'
+            self.assertTrue((plugin_dir / 'sidecars' / 'status' / 'agy-desktop-backend.exe').is_file())
+            for json_file in (
+                root_home / '.gemini' / 'agy-statusline' / 'config.json',
+                plugin_dir / 'sidecars' / 'status' / 'sidecar.json',
+                plugin_dir / 'hooks.json',
+            ):
+                raw = json_file.read_bytes()
+                self.assertFalse(raw.startswith(b'\xef\xbb\xbf'), f'unexpected UTF-8 BOM in {json_file}')
+                json.loads(raw.decode('utf-8'))
+            hooks = json.loads((plugin_dir / 'hooks.json').read_text(encoding='utf-8'))
+            self.assertEqual(
+                hooks['agy-desktop-status-tracker']['Stop'][0]['command'],
+                r'.\sidecars\status\agy-desktop-backend.exe hook',
+            )
+
+            panel_home = base / 'panel-home'
+            panel_home.mkdir()
+            panel_proc = run_constrained(ROOT / 'desktop-panel' / 'install.ps1', panel_home)
+            self.assertEqual(panel_proc.returncode, 0, panel_proc.stdout + panel_proc.stderr)
+            self.assertIn('Checksum verified.', panel_proc.stdout)
+            self.assertTrue(
+                (panel_home / '.gemini' / 'config' / 'plugins' / 'agy-desktop-status' / 'sidecars' / 'status' / 'agy-desktop-backend.exe').is_file()
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

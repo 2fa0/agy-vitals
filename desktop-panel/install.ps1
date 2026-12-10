@@ -85,27 +85,74 @@ function Resolve-FileUri([string]$Url) {
         return ([System.Uri]$Url).LocalPath
     } catch {
         $path = $Url -replace '^file:///?', ''
-        $path = [System.Uri]::UnescapeDataString($path)
+        try {
+            $path = [System.Uri]::UnescapeDataString($path)
+        } catch {
+            $decoded = ""
+            $i = 0
+            while ($i -lt $path.Length) {
+                if ($path[$i] -eq '%' -and ($i + 2) -lt $path.Length) {
+                    $hex = $path.Substring($i + 1, 2)
+                    if ($hex -match '^[0-9a-fA-F]{2}$') {
+                        $decoded += [string][char][int]("0x$hex")
+                        $i += 3
+                        continue
+                    }
+                }
+                $decoded += $path[$i]
+                $i++
+            }
+            $path = $decoded
+        }
         return $path.Replace('/', '\')
     }
 }
 
 function Get-Sha256Hex([string]$FilePath) {
-    # Get-FileHash ships in Microsoft.PowerShell.Utility, whose module auto-loading is
-    # not guaranteed (restricted hosts, or a PSModulePath inherited from PowerShell 7).
-    # Hash through the .NET API so checksum verification can never silently vanish.
-    $sha = [System.Security.Cryptography.SHA256]::Create()
+    # 1. Built-in cmdlet (catalog-signed, works in ConstrainedLanguage mode).
     try {
-        $stream = [System.IO.File]::OpenRead($FilePath)
-        try {
-            $bytes = $sha.ComputeHash($stream)
-        } finally {
-            $stream.Dispose()
+        $hash = (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($hash -match '^[0-9a-fA-F]{64}$') {
+            return $hash.ToLower()
         }
-    } finally {
-        $sha.Dispose()
+    } catch {}
+
+    # 2. Direct .NET API (handles hosts with a broken PSModulePath in FullLanguage mode).
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $stream = [System.IO.File]::OpenRead($FilePath)
+            try {
+                $bytes = $sha.ComputeHash($stream)
+            } finally {
+                $stream.Dispose()
+            }
+        } finally {
+            $sha.Dispose()
+        }
+        $hex = ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLower()
+        if ($hex -match '^[0-9a-f]{64}$') {
+            return $hex
+        }
+    } catch {}
+
+    # 3. Native certutil.exe (works even when both modules and .NET methods are restricted).
+    $certutil = Join-Path $env:SystemRoot "System32\certutil.exe"
+    if (Test-Path $certutil) {
+        try {
+            $lines = & $certutil -hashfile $FilePath SHA256
+            if ($LASTEXITCODE -eq 0) {
+                foreach ($line in $lines) {
+                    $compact = ("$line" -replace '\s+', '')
+                    if ($compact -match '^[0-9a-fA-F]{64}$') {
+                        return $compact.ToLower()
+                    }
+                }
+            }
+        } catch {}
     }
-    return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+
+    throw "Unable to compute SHA256 checksum for $FilePath."
 }
 
 function Expand-ZipArchive([string]$ZipPath, [string]$DestDir) {
@@ -125,6 +172,7 @@ function Expand-ZipArchive([string]$ZipPath, [string]$DestDir) {
             if (!(Test-Path $tar)) {
                 throw "Cannot extract $ZipPath. Expand-Archive failed ($($_.Exception.Message)) and $tar is missing."
             }
+            if (Test-Path $DestDir) { Remove-Item -Path $DestDir -Recurse -Force }
             New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
         }
         & $tar -xf $ZipPath -C $DestDir

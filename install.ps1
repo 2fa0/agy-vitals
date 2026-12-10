@@ -131,7 +131,25 @@ function Resolve-FileUri([string]$Url) {
         return ([System.Uri]$Url).LocalPath
     } catch {
         $path = $Url -replace '^file:///?', ''
-        $path = [System.Uri]::UnescapeDataString($path)
+        try {
+            $path = [System.Uri]::UnescapeDataString($path)
+        } catch {
+            $decoded = ""
+            $i = 0
+            while ($i -lt $path.Length) {
+                if ($path[$i] -eq '%' -and ($i + 2) -lt $path.Length) {
+                    $hex = $path.Substring($i + 1, 2)
+                    if ($hex -match '^[0-9a-fA-F]{2}$') {
+                        $decoded += [string][char][int]("0x$hex")
+                        $i += 3
+                        continue
+                    }
+                }
+                $decoded += $path[$i]
+                $i++
+            }
+            $path = $decoded
+        }
         return $path.Replace('/', '\')
     }
 }
@@ -153,6 +171,7 @@ function Expand-ZipArchive([string]$ZipPath, [string]$DestDir) {
             if (!(Test-Path $tar)) {
                 throw "Cannot extract $ZipPath. Expand-Archive failed ($($_.Exception.Message)) and $tar is missing."
             }
+            if (Test-Path $DestDir) { Remove-Item -Path $DestDir -Recurse -Force }
             New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
         }
         & $tar -xf $ZipPath -C $DestDir
@@ -192,21 +211,50 @@ function Unblock-Path([string]$Path) {
 }
 
 function Get-Sha256Hex([string]$FilePath) {
-    # Get-FileHash ships in Microsoft.PowerShell.Utility, whose module auto-loading is
-    # not guaranteed (restricted hosts, or a PSModulePath inherited from PowerShell 7).
-    # Hash through the .NET API so checksum verification can never silently vanish.
-    $sha = [System.Security.Cryptography.SHA256]::Create()
+    # 1. Built-in cmdlet (catalog-signed, works in ConstrainedLanguage mode).
     try {
-        $stream = [System.IO.File]::OpenRead($FilePath)
-        try {
-            $bytes = $sha.ComputeHash($stream)
-        } finally {
-            $stream.Dispose()
+        $hash = (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($hash -match '^[0-9a-fA-F]{64}$') {
+            return $hash.ToLower()
         }
-    } finally {
-        $sha.Dispose()
+    } catch {}
+
+    # 2. Direct .NET API (handles hosts with a broken PSModulePath in FullLanguage mode).
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $stream = [System.IO.File]::OpenRead($FilePath)
+            try {
+                $bytes = $sha.ComputeHash($stream)
+            } finally {
+                $stream.Dispose()
+            }
+        } finally {
+            $sha.Dispose()
+        }
+        $hex = ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLower()
+        if ($hex -match '^[0-9a-f]{64}$') {
+            return $hex
+        }
+    } catch {}
+
+    # 3. Native certutil.exe (works even when both modules and .NET methods are restricted).
+    $certutil = Join-Path $env:SystemRoot "System32\certutil.exe"
+    if (Test-Path $certutil) {
+        try {
+            $lines = & $certutil -hashfile $FilePath SHA256
+            if ($LASTEXITCODE -eq 0) {
+                foreach ($line in $lines) {
+                    $compact = ("$line" -replace '\s+', '')
+                    if ($compact -match '^[0-9a-fA-F]{64}$') {
+                        return $compact.ToLower()
+                    }
+                }
+            }
+        } catch {}
     }
-    return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+
+    throw "Unable to compute SHA256 checksum for $FilePath."
 }
 
 function Verify-Checksum([string]$SumsFile, [string]$AssetName, [string]$FilePath) {
@@ -281,6 +329,89 @@ function Run-BinaryVersion([string]$BinPath) {
     } catch {
         return @{ Ok = $false; Output = $_.Exception.Message }
     }
+}
+
+function Resolve-PanelNativeSource([string]$Dir) {
+    if (!$Dir) { return "" }
+    $packaged = Join-Path $Dir "bin\windows-x64\agy-desktop-backend.exe"
+    if (Test-Path $packaged) { return $packaged }
+    $built = Join-Path $Dir "sidecars\status\agy-desktop-backend.exe"
+    if (Test-Path $built) { return $built }
+    return ""
+}
+
+function Set-PanelWindowsBackendCommands([string]$TargetDir) {
+    $sidecarPath = Join-Path $TargetDir "sidecars\status\sidecar.json"
+    $sidecar = (Read-Utf8Text $sidecarPath) | ConvertFrom-Json
+    $sidecar.command = "./agy-desktop-backend.exe"
+    $sidecarJson = (($sidecar | ConvertTo-Json -Depth 20) -replace "`r`n", "`n") + "`n"
+    Write-Utf8Text $sidecarPath $sidecarJson
+
+    # Windows runs hook commands via `cmd /c`, which rejects leading `./` forward slashes.
+    $hooksPath = Join-Path $TargetDir "hooks.json"
+    $hooksRaw = Read-Utf8Text $hooksPath
+    $hooksFixed = $hooksRaw.Replace("./sidecars/status/agy-desktop-backend.exe hook", ".\\sidecars\\status\\agy-desktop-backend.exe hook")
+    $hooksFixed = $hooksFixed.Replace("./sidecars/status/agy-desktop-backend hook", ".\\sidecars\\status\\agy-desktop-backend.exe hook")
+    Write-Utf8Text $hooksPath $hooksFixed
+}
+
+function Copy-PanelDirectoryMerge([string]$SourceDir, [string]$DestDir, [string[]]$ExcludeNames = @()) {
+    New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
+    Get-ChildItem -Path $SourceDir -Force | ForEach-Object {
+        if ($ExcludeNames -contains $_.Name) { return }
+        if ($_.Name -like "*.obj" -or $_.Name -like "*.pdb" -or $_.Name -like "*.old.*") { return }
+        $dest = Join-Path $DestDir $_.Name
+        if ($_.PSIsContainer) {
+            Copy-PanelDirectoryMerge $_.FullName $dest $ExcludeNames
+        } elseif ($_.Name -like "*.exe") {
+            Install-WindowsBinary $_.FullName $dest
+        } else {
+            Copy-Item -Path $_.FullName -Destination $dest -Force
+        }
+    }
+}
+
+function Copy-PanelTree([string]$SourceDir, [string]$DestDir) {
+    New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
+    Get-ChildItem -Path $SourceDir -Force | Where-Object {
+        $_.Name -notin @("node_modules", "__pycache__", "tests", ".DS_Store", "macos-notch", "VERSION", ".zig-cache") -and
+        $_.Name -notlike "*.obj" -and $_.Name -notlike "*.pdb" -and $_.Name -notlike "*.old.*"
+    } | ForEach-Object {
+        $dest = Join-Path $DestDir $_.Name
+        if ($_.PSIsContainer) {
+            if ($_.Name -eq "ui") {
+                Copy-PanelDirectoryMerge $_.FullName $dest @("node_modules")
+            } else {
+                Copy-PanelDirectoryMerge $_.FullName $dest
+            }
+        } elseif ($_.Name -like "*.exe") {
+            Install-WindowsBinary $_.FullName $dest
+        } else {
+            Copy-Item -Path $_.FullName -Destination $dest -Force
+        }
+    }
+}
+
+function Install-PanelFromDir([string]$SourceDir, [string]$TargetDir) {
+    $nativeSource = Resolve-PanelNativeSource $SourceDir
+    if (!$nativeSource) {
+        Fail "Native Windows backend missing in $SourceDir."
+    }
+    $pluginsRoot = Split-Path -Parent $TargetDir
+    New-Item -ItemType Directory -Force -Path $pluginsRoot | Out-Null
+    if (Test-Path $TargetDir) {
+        try {
+            Remove-Item -Recurse -Force $TargetDir
+        } catch {
+            Write-Info "Existing plugin directory is in use; updating files in place..."
+        }
+    }
+    Copy-PanelTree $SourceDir $TargetDir
+    $destBackend = Join-Path $TargetDir "sidecars\status\agy-desktop-backend.exe"
+    Install-WindowsBinary $nativeSource $destBackend
+    Set-PanelWindowsBackendCommands $TargetDir
+    Unblock-Path $TargetDir
+    Write-Ok "Installed $PluginName to $TargetDir"
 }
 
 # Detect local source checkout vs remote `irm | iex`.
@@ -557,7 +688,9 @@ try {
             Expand-ZipArchive $zipPath $panelExtract
             $root = Join-Path $panelExtract $PluginName
             if (!(Test-Path (Join-Path $root "plugin.json"))) { $root = $panelExtract }
-            & (Join-Path $root "install.ps1")
+            # Install in-process instead of invoking extracted install.ps1 from disk,
+            # which fails under default Restricted/AllSigned ExecutionPolicy and WDAC/AppLocker.
+            Install-PanelFromDir $root $PluginDir
         }
         $backendExe = Join-Path $PluginDir "sidecars\status\agy-desktop-backend.exe"
         Unblock-Path $PluginDir
