@@ -557,11 +557,11 @@ const CliPalette = struct {
     use_ansi: bool = true,
 
     const dark: CliPalette = .{
-        .base = "\x1b[44;97m",
-        .low_speed = "\x1b[43;30m",
-        .gemini = "\x1b[46;30m",
-        .argon = "\x1b[106;30m",
-        .claude = "\x1b[48;5;208;30m",
+        .base = "\x1b[48;5;25;38;5;231m",
+        .low_speed = "\x1b[48;5;178;38;5;16m",
+        .gemini = "\x1b[48;5;38;38;5;16m",
+        .argon = "\x1b[48;5;80;38;5;16m",
+        .claude = "\x1b[48;5;208;38;5;16m",
     };
     const light: CliPalette = .{
         .base = "\x1b[48;5;254;38;5;238m",
@@ -892,11 +892,11 @@ test "formatting and speed" {
     try std.testing.expectEqual(@as(?f64, null), (SpeedAccumulator{}).finish());
     try std.testing.expectEqual(@as(?f64, null), metadataSpeed(&.{0x0a,0xff}));
     const line = try render(a, .{ .context_window_size = 1_048_576, .current_usage = .{ .input_tokens = 200, .cache_read_input_tokens = 800, .cache_creation_input_tokens = 0 } }, 12.6, .{}); defer a.free(line);
-    try std.testing.expectEqualStrings("\x1b[43;30mCache hit: 80.0% | Cache read: 800 | Ctx: 1K/1,048K | Last avg speed: 13 token/s\x1b[0m\n", line);
+    try std.testing.expectEqualStrings("\x1b[48;5;178;38;5;16mCache hit: 80.0% | Cache read: 800 | Ctx: 1K/1,048K | Last avg speed: 13 token/s\x1b[0m\n", line);
     const write_with_read = try render(a, .{ .context_window_size = 1_048_576, .current_usage = .{ .input_tokens = 200, .cache_read_input_tokens = 800, .cache_creation_input_tokens = 500 } }, 12.6, .{}); defer a.free(write_with_read);
-    try std.testing.expectEqualStrings("\x1b[43;30mCache hit: 80.0% | Cache read: 800 | Ctx: 1K/1,048K | Last avg speed: 13 token/s\x1b[0m\n", write_with_read);
+    try std.testing.expectEqualStrings("\x1b[48;5;178;38;5;16mCache hit: 80.0% | Cache read: 800 | Ctx: 1K/1,048K | Last avg speed: 13 token/s\x1b[0m\n", write_with_read);
     const write_only = try render(a, .{ .context_window_size = 1_048_576, .current_usage = .{ .input_tokens = 200, .cache_read_input_tokens = 0, .cache_creation_input_tokens = 500 } }, 12.6, .{}); defer a.free(write_only);
-    try std.testing.expectEqualStrings("\x1b[43;30mCache hit: -- | Ctx: 700/1,048K | Last avg speed: 13 token/s\x1b[0m\n", write_only);
+    try std.testing.expectEqualStrings("\x1b[48;5;178;38;5;16mCache hit: -- | Ctx: 700/1,048K | Last avg speed: 13 token/s\x1b[0m\n", write_only);
 }
 
 test "quota summary and rendering" {
@@ -913,7 +913,7 @@ test "quota summary and rendering" {
     try std.testing.expectApproxEqAbs(@as(f64, 1.0), quota.claude.h5.?, 1e-6);
     try std.testing.expectApproxEqAbs(@as(f64, 0.85), quota.claude.weekly.?, 1e-6);
     const line = try render(a, .{}, 60, quota);
-    try std.testing.expectEqualStrings("\x1b[44;97mCache hit: -- | Ctx: -- | Last avg speed: 60 token/s | \x1b[46;30m Gemini 98% · 99% \x1b[106;30m Argon 100% \x1b[48;5;208;30m Claude 100% · 85% \x1b[44;97m\x1b[0m\n", line);
+    try std.testing.expectEqualStrings("\x1b[48;5;25;38;5;231mCache hit: -- | Ctx: -- | Last avg speed: 60 token/s | \x1b[48;5;38;38;5;16m Gemini 98% · 99% \x1b[48;5;80;38;5;16m Argon 100% \x1b[48;5;208;38;5;16m Claude 100% · 85% \x1b[48;5;25;38;5;231m\x1b[0m\n", line);
     try std.testing.expectEqual(@as(usize, 104), visibleLen(line));
 }
 
