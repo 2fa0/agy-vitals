@@ -109,10 +109,14 @@ function Get-Sha256Hex([string]$FilePath) {
 }
 
 function Expand-ZipArchive([string]$ZipPath, [string]$DestDir) {
+    # Expand-Archive -Force reaches for a three-argument ExtractToDirectory overload that
+    # .NET Framework does not always provide, which fails with "Cannot find an overload".
+    # Clear the target instead and extract through the portable two-argument path.
+    if (Test-Path $DestDir) { Remove-Item -Path $DestDir -Recurse -Force }
     $prevProgress = $global:ProgressPreference
     $global:ProgressPreference = "SilentlyContinue"
     try {
-        Expand-Archive -Path $ZipPath -DestinationPath $DestDir -Force
+        Expand-Archive -Path $ZipPath -DestinationPath $DestDir
     } finally {
         $global:ProgressPreference = $prevProgress
     }
