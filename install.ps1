@@ -137,14 +137,26 @@ function Resolve-FileUri([string]$Url) {
 }
 
 function Expand-ZipArchive([string]$ZipPath, [string]$DestDir) {
-    # Expand-Archive -Force reaches for a three-argument ExtractToDirectory overload that
-    # .NET Framework does not always provide, which fails with "Cannot find an overload".
-    # Clear the target instead and extract through the portable two-argument path.
+    # Clear the target first: Expand-Archive refuses to overwrite, and -Force reaches for a
+    # three-argument ExtractToDirectory overload some .NET Framework builds do not expose.
     if (Test-Path $DestDir) { Remove-Item -Path $DestDir -Recurse -Force }
     $prevProgress = $global:ProgressPreference
     $global:ProgressPreference = "SilentlyContinue"
     try {
-        Expand-Archive -Path $ZipPath -DestinationPath $DestDir
+        try {
+            Expand-Archive -Path $ZipPath -DestinationPath $DestDir -ErrorAction Stop
+            return
+        } catch {
+            # Hosts that bind Expand-Archive to a missing overload must still install:
+            # fall back to the bsdtar that ships with Windows 10 1803 and later.
+            $tar = Join-Path $env:SystemRoot "System32\tar.exe"
+            if (!(Test-Path $tar)) {
+                throw "Cannot extract $ZipPath. Expand-Archive failed ($($_.Exception.Message)) and $tar is missing."
+            }
+            New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
+        }
+        & $tar -xf $ZipPath -C $DestDir
+        if ($LASTEXITCODE -ne 0) { throw "tar could not extract $ZipPath (exit $LASTEXITCODE)." }
     } finally {
         $global:ProgressPreference = $prevProgress
     }
