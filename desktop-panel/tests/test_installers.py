@@ -454,6 +454,11 @@ class WindowsInstallerTests(unittest.TestCase):
             runner.write_text(f"Get-Content -Raw -Encoding UTF8 '{str(ROOT / 'install.ps1')}' | Invoke-Expression\n", encoding='utf-8')
             proc = self._run_ps(runner, env=env)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            # Both archives must be verified, not silently waved through: losing the
+            # hash tool must never downgrade into "no checksums found".
+            self.assertIn('Checksum verified: agy-statusline-windows-x64.zip', proc.stdout)
+            self.assertIn('Checksum verified: agy-desktop-status-plugin.zip', proc.stdout)
+            self.assertNotIn('skipping checksum verification', proc.stdout + proc.stderr)
             self.assertTrue((home / '.gemini' / 'antigravity-cli' / 'agy-statusline.exe').is_file())
             self.assertTrue((home / '.gemini' / 'config' / 'plugins' / 'agy-desktop-status' / 'sidecars' / 'status' / 'agy-desktop-backend.exe').is_file())
             self.assertTrue((home / '.gemini' / 'agy-statusline' / 'config.json').is_file())

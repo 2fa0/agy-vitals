@@ -90,6 +90,24 @@ function Resolve-FileUri([string]$Url) {
     }
 }
 
+function Get-Sha256Hex([string]$FilePath) {
+    # Get-FileHash ships in Microsoft.PowerShell.Utility, whose module auto-loading is
+    # not guaranteed (restricted hosts, or a PSModulePath inherited from PowerShell 7).
+    # Hash through the .NET API so checksum verification can never silently vanish.
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($FilePath)
+        try {
+            $bytes = $sha.ComputeHash($stream)
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+    return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+}
+
 function Expand-ZipArchive([string]$ZipPath, [string]$DestDir) {
     $prevProgress = $global:ProgressPreference
     $global:ProgressPreference = "SilentlyContinue"
@@ -380,8 +398,16 @@ try {
         Write-Host "Downloading AGY Desktop Status plugin from $base/$asset ..."
         Fetch-File "$base/$asset" $zipPath
         $sumsPath = Join-Path $TmpDir "SHA256SUMS.txt"
+        # Only a missing SHA256SUMS.txt may be skipped. A failure to *compute* the
+        # local hash must surface instead of being reported as "no checksums".
+        $haveSums = $true
         try {
             Fetch-File "$base/SHA256SUMS.txt" $sumsPath
+        } catch {
+            $haveSums = $false
+            Write-Warning "Release has no SHA256SUMS.txt; skipping checksum verification."
+        }
+        if ($haveSums) {
             $expected = ""
             foreach ($line in (Get-Content -Path $sumsPath -Encoding UTF8)) {
                 if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$' -and $Matches[2] -eq $asset) {
@@ -390,15 +416,12 @@ try {
                 }
             }
             if ($expected) {
-                $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+                $actual = Get-Sha256Hex $zipPath
                 if ($actual -ne $expected) {
                     throw "Checksum mismatch for $asset (expected $expected, got $actual)."
                 }
                 Write-Host "Checksum verified."
             }
-        } catch {
-            if ($_.Exception.Message -like "Checksum mismatch*") { throw }
-            Write-Warning "Release has no SHA256SUMS.txt; skipping checksum verification."
         }
         $extractDir = Join-Path $TmpDir "extracted"
         Expand-ZipArchive $zipPath $extractDir

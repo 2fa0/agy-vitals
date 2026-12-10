@@ -175,6 +175,24 @@ function Unblock-Path([string]$Path) {
     } catch {}
 }
 
+function Get-Sha256Hex([string]$FilePath) {
+    # Get-FileHash ships in Microsoft.PowerShell.Utility, whose module auto-loading is
+    # not guaranteed (restricted hosts, or a PSModulePath inherited from PowerShell 7).
+    # Hash through the .NET API so checksum verification can never silently vanish.
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($FilePath)
+        try {
+            $bytes = $sha.ComputeHash($stream)
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+    return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+}
+
 function Verify-Checksum([string]$SumsFile, [string]$AssetName, [string]$FilePath) {
     if (!(Test-Path $SumsFile)) { return }
     $expected = ""
@@ -190,7 +208,7 @@ function Verify-Checksum([string]$SumsFile, [string]$AssetName, [string]$FilePat
         Write-WarnMsg "SHA256SUMS.txt does not list $AssetName; skipping checksum verification."
         return
     }
-    $actual = (Get-FileHash -Path $FilePath -Algorithm SHA256).Hash.ToLower()
+    $actual = Get-Sha256Hex $FilePath
     if ($actual -ne $expected) {
         Write-WarnMsg "Checksum mismatch for $AssetName"
         Write-Info "Expected: $expected"
