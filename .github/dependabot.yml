@@ -1,10 +1,24 @@
 version: 2
+
 updates:
+  # CI actions used by .github/workflows/*
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 3
+
+  # Desktop panel frontend dependencies
   - package-ecosystem: "npm"
     directory: "/desktop-panel/ui"
     schedule:
       interval: "weekly"
+    groups:
+      npm:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 3
