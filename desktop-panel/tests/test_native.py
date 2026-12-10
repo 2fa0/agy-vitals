@@ -517,7 +517,7 @@ class NativeTests(unittest.TestCase):
         self.assertNotIn('\x1b', nc_out)
         for line in nc_out.splitlines():
             self.assertLessEqual(len(line), 58)
-        self.assertIn('\x1b[44;97m', run_cli({'AGY_STATUSLINE_SETTINGS': str(auto_cfg), 'COLORFGBG': '15;12'}))
+        self.assertIn('\x1b[48;5;25;38;5;231m', run_cli({'AGY_STATUSLINE_SETTINGS': str(auto_cfg), 'COLORFGBG': '15;12'}))
         for background in ('0;255', '0;11', '0;226', '0;14', '0;51'):
             with self.subTest(background=background):
                 self.assertIn('\x1b[48;5;254;38;5;238m',

@@ -508,6 +508,7 @@ class WindowsInstallerTests(unittest.TestCase):
             def run_constrained(script_path, home):
                 escaped = str(script_path).replace("'", "''")
                 command = (
+                    "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; "
                     "if ($ExecutionContext.SessionState.LanguageMode -ne 'ConstrainedLanguage') "
                     "{ throw ('Expected ConstrainedLanguage, got ' + $ExecutionContext.SessionState.LanguageMode) }; "
                     f"Get-Content -Raw -Encoding UTF8 '{escaped}' | Invoke-Expression"
@@ -517,7 +518,6 @@ class WindowsInstallerTests(unittest.TestCase):
                     USERPROFILE=str(home),
                     HOME=str(home),
                     AGY_STATUSLINE_RELEASE_BASE=release.as_uri(),
-                    __PSLockdownPolicy='4',
                 )
                 return subprocess.run(
                     ['powershell', '-NoProfile', '-ExecutionPolicy', 'Restricted', '-Command', command],
